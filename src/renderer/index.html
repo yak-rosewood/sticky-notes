@@ -1,5 +1,28 @@
 <!doctype html>
 <html lang="zh-CN">
-  <head><meta charset="UTF-8" /><title>便签</title></head>
-  <body>便签</body>
+  <head>
+    <meta charset="UTF-8" />
+    <title>便签</title>
+  </head>
+  <body>
+    <div id="app">
+      <header id="titlebar">
+        <div class="drag"></div>
+        <button id="btn-pin" class="tb-btn" title="置顶">📌</button>
+        <button id="btn-color" class="tb-btn" title="颜色">🎨</button>
+        <button id="btn-new" class="tb-btn" title="新建便签">＋</button>
+        <button id="btn-close" class="tb-btn" title="关闭">×</button>
+      </header>
+      <div id="palette" class="hidden">
+        <button class="swatch" data-color="#fef3c7"></button>
+        <button class="swatch" data-color="#d1fae5"></button>
+        <button class="swatch" data-color="#dbeafe"></button>
+        <button class="swatch" data-color="#fce7f3"></button>
+        <button class="swatch" data-color="#ede9fe"></button>
+        <button class="swatch" data-color="#ffedd5"></button>
+      </div>
+      <div id="editor"></div>
+    </div>
+    <script type="module" src="./src/main.js"></script>
+  </body>
 </html>
