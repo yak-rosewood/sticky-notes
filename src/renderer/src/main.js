@@ -42,6 +42,7 @@ el('btn-close').addEventListener('click', () => window.sticky.close(noteId))
 el('btn-new').addEventListener('click', () => window.sticky.create())
 
 const palette = el('palette')
+document.querySelectorAll('.swatch').forEach((s) => { s.style.background = s.dataset.color })
 el('btn-color').addEventListener('click', () => palette.classList.toggle('hidden'))
 palette.addEventListener('click', (e) => {
   const swatch = e.target.closest('.swatch')
