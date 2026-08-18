@@ -1,0 +1,9 @@
+appId: com.liufeng.stickynotes
+productName: StickyNotes
+directories:
+  output: release
+files:
+  - out/**
+  - package.json
+win:
+  target: nsis
