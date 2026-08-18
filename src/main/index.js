@@ -1,18 +1,30 @@
 import { app, BrowserWindow } from 'electron'
 import { join } from 'path'
+import NoteStore from './store.js'
+import { WindowManager } from './window-manager.js'
+import { registerIpc } from './ipc.js'
 
-function createWindow() {
-  const win = new BrowserWindow({ width: 320, height: 400 })
-  if (process.env.ELECTRON_RENDERER_URL) {
-    win.loadURL(process.env.ELECTRON_RENDERER_URL)
+let wm
+
+function init() {
+  const store = new NoteStore(join(app.getPath('userData'), 'notes.json'))
+  store.load()
+  wm = new WindowManager(store)
+  registerIpc(wm)
+
+  if (store.notes.length === 0) {
+    wm.create()
   } else {
-    win.loadFile(join(__dirname, '../renderer/index.html'))
+    for (const n of store.notes) wm.create(n)
   }
 }
 
 app.whenReady().then(() => {
-  createWindow()
-  app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow() })
+  init()
+  app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) wm.create() })
 })
 
-app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit() })
+// 关闭所有便签后常驻（后续由托盘管理退出）
+app.on('window-all-closed', () => {})
+
+app.on('before-quit', () => { if (wm) wm.flush() })
