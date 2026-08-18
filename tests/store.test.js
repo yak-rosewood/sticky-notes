@@ -47,3 +47,11 @@ test('remove 按 id 删除便签', () => {
   s.remove('a')
   assert.deepStrictEqual(s.notes.map(n => n.id), ['b'])
 })
+
+test('文件结构异常（合法 JSON 但无 notes 数组）时备份并返回空数组', () => {
+  const f = tmp()
+  fs.writeFileSync(f, JSON.stringify({ foo: 1 }))
+  const s = new NoteStore(f)
+  assert.deepStrictEqual(s.load(), [])
+  assert.ok(fs.existsSync(f + '.bak'))
+})

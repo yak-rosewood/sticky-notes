@@ -1,4 +1,4 @@
-import { BrowserWindow } from 'electron'
+import { BrowserWindow, app } from 'electron'
 import { randomUUID } from 'crypto'
 import { join } from 'path'
 import createIcon from './icon.js'
@@ -14,6 +14,8 @@ export class WindowManager {
   constructor(store) {
     this.store = store
     this.windows = new Map()
+    this.quitting = false
+    app.on('before-quit', () => { this.quitting = true })
   }
 
   create(note = {}) {
@@ -34,6 +36,11 @@ export class WindowManager {
     })
     win.setAlwaysOnTop(data.pinned, 'screen-saver')
     this.windows.set(data.id, win)
+    this.store.upsert({
+      id: data.id, w: data.w, h: data.h, color: data.color,
+      pinned: data.pinned, html: data.html, updatedAt: Date.now(),
+      ...(data.x !== undefined ? { x: data.x, y: data.y } : {})
+    })
 
     const reportGeometry = debounce(() => {
       if (win.isDestroyed()) return
@@ -46,11 +53,20 @@ export class WindowManager {
 
     win.on('closed', () => {
       this.windows.delete(data.id)
-      this.store.remove(data.id)
-      this.store.save()
+      if (!this.quitting) {
+        this.store.remove(data.id)
+        this.store.save()
+      }
     })
 
-    win.once('ready-to-show', () => win.show())
+    win.once('ready-to-show', () => {
+      win.show()
+      if (!win.isDestroyed()) {
+        const b = win.getBounds()
+        this.store.upsert({ id: data.id, x: b.x, y: b.y, w: b.width, h: b.height })
+        this.store.save()
+      }
+    })
     if (process.env.ELECTRON_RENDERER_URL) {
       win.loadURL(process.env.ELECTRON_RENDERER_URL)
     } else {
@@ -81,6 +97,12 @@ export class WindowManager {
   }
 
   flush() {
+    for (const [id, win] of this.windows) {
+      if (!win.isDestroyed()) {
+        const b = win.getBounds()
+        this.store.upsert({ id, x: b.x, y: b.y, w: b.width, h: b.height })
+      }
+    }
     this.store.save()
   }
 }

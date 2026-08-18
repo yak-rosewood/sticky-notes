@@ -13,14 +13,16 @@ class NoteStore {
       raw = fs.readFileSync(this.filePath, 'utf8')
     } catch (err) {
       if (err.code === 'ENOENT') { this.notes = []; return this.notes }
-      throw err
+      console.error('读取便签文件失败:', err.message)
+      this.notes = []
+      return this.notes
     }
     try {
       const data = JSON.parse(raw)
       if (!data || !Array.isArray(data.notes)) throw new Error('bad shape')
       this.notes = data.notes
     } catch (err) {
-      fs.copyFileSync(this.filePath, this.filePath + '.bak')
+      try { fs.copyFileSync(this.filePath, this.filePath + '.bak') } catch (e) { console.error('备份损坏文件失败:', e.message) }
       this.notes = []
     }
     return this.notes
@@ -29,7 +31,11 @@ class NoteStore {
   save() {
     fs.mkdirSync(path.dirname(this.filePath), { recursive: true })
     const data = JSON.stringify({ version: 1, notes: this.notes }, null, 2)
-    const write = () => fs.writeFileSync(this.filePath, data, 'utf8')
+    const write = () => {
+      const tmp = this.filePath + '.tmp'
+      fs.writeFileSync(tmp, data, 'utf8')
+      fs.renameSync(tmp, this.filePath)
+    }
     try { write() } catch (err) { try { write() } catch (e) { console.error('便签保存失败:', e.message) } }
   }
 

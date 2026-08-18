@@ -23,12 +23,14 @@ function init() {
   }
 }
 
-app.whenReady().then(() => {
-  init()
-  app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) wm.create() })
-})
-
-// 关闭所有便签后常驻（由托盘管理退出）
-app.on('window-all-closed', () => {})
-
-app.on('before-quit', () => { if (wm) wm.flush() })
+if (!app.requestSingleInstanceLock()) {
+  app.quit()
+} else {
+  app.on('second-instance', () => { if (wm) wm.showAll() })
+  app.whenReady().then(() => {
+    init()
+    app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) wm.create() })
+  })
+  app.on('window-all-closed', () => {})
+  app.on('before-quit', () => { if (wm) wm.flush() })
+}
