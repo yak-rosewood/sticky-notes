@@ -6,6 +6,8 @@ import { registerIpc } from './ipc.js'
 import { createTray } from './tray.js'
 import autostart from './autostart.js'
 
+app.setAppUserModelId('com.liufeng.stickynotes')
+
 let wm
 let tray
 
