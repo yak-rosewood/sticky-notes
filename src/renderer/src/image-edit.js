@@ -51,11 +51,13 @@ export function resizeByDrag({ dir, dx, dy, startW, startH, free = false, min = 
 }
 
 // 拖裁剪手柄 → 新的裁剪矩形（原图像素坐标）。
-// scale = 屏幕上 1px 等于多少原图像素（也就是显示缩放比），拖屏幕 100px 时要换算回原图。
-export function cropByDrag({ dir, dx, dy, rect, bounds, scale = 1, min = MIN_CROP }) {
+// scale/scaleY = 屏幕上 1px 等于多少原图像素（也就是显示缩放比），拖屏幕 100px 时要换算回原图。
+// 横向纵向分开给：自由拉伸（Shift）过的图两边比例不一样，只用一个数会算歪。
+export function cropByDrag({ dir, dx, dy, rect, bounds, scale = 1, scaleY, min = MIN_CROP }) {
   const sx = Number(scale) > 0 ? Number(scale) : 1
+  const sy = Number(scaleY) > 0 ? Number(scaleY) : sx
   const dxo = Number(dx || 0) / sx
-  const dyo = Number(dy || 0) / sx
+  const dyo = Number(dy || 0) / sy
   const bw = Math.round(bounds.w)
   const bh = Math.round(bounds.h)
 
@@ -106,7 +108,8 @@ export function dataUrlMime(src) {
   return m ? m[1].toLowerCase() : null
 }
 
-const LOSSLESS_KEEP = ['image/png', 'image/jpeg', 'image/webp']
+// 裁完保持原格式（不是「无损」：jpeg/webp 重编码还是有损的）
+const KEEP_FORMAT = ['image/png', 'image/jpeg', 'image/webp']
 
 // 能不能裁、裁完存成什么格式、要不要提醒用户
 export function cropPlan(src) {
@@ -123,7 +126,7 @@ export function cropPlan(src) {
   if (mime === 'image/svg+xml') {
     return { ok: true, mime: 'image/png', warn: 'SVG 裁剪后会变成位图（PNG），不再是矢量图' }
   }
-  if (LOSSLESS_KEEP.includes(mime)) return { ok: true, mime, warn: '' }
+  if (KEEP_FORMAT.includes(mime)) return { ok: true, mime, warn: '' }
   return { ok: true, mime: 'image/png', warn: '' } // bmp/avif 等：浏览器只能编码成 PNG
 }
 

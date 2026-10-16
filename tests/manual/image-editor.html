@@ -335,6 +335,67 @@
         ok('显示的宽度也不超过正文', rectOf(img()).width <= limit + 1, `${Math.round(rectOf(img()).width)} / ${limit}`)
         editorBox.style.width = ''
 
+        /* ============ 十三、自由拉伸过之后再裁剪（复审抓出来的 bug） ============ */
+        // 只按宽度算比例的老实现：纵向会错位，遮罩只盖住上半截，裁出来不是用户指的那块
+        await loadImage()
+        const im8 = img()
+        pd(im8, rectOf(im8).left + 10, rectOf(im8).top + 10)
+        await tick(40)
+        await drag('se', 0, 100, { shiftKey: true }) // 200×100 → 200×200，纵向拉长 2 倍
+        ok(
+          '先把它自由拉伸成 200×200',
+          img().getAttribute('width') === '200' && near(rectOf(img()).height, 200, 2),
+          `${img().getAttribute('width')} / ${Math.round(rectOf(img()).height)}`
+        )
+        await enterCrop()
+        const gi = rectOf(img())
+        const gg = rectOf(ghost)
+        ok(
+          '拉伸过的图进裁剪：原图上下也严丝合缝（纵横向比例各自算）',
+          near(gg.top, gi.top, 2) && near(gg.height, gi.height, 2) && near(gg.width, gi.width, 2),
+          `原图 ${Math.round(gg.top)}/${Math.round(gg.height)} vs 图 ${Math.round(gi.top)}/${Math.round(gi.height)}`
+        )
+        await drag('s', 0, -100) // 往上收：屏幕 100px ÷ 纵向比例 2 = 原图 50px
+        ok('拉伸状态下纵向拖手柄，换算对得上', sizeLabel.textContent === '保留 200×50', sizeLabel.textContent)
+        ok('保留框底边停在图上的一半处', near(rectOf(frame).bottom, gi.top + 100, 2), Math.round(rectOf(frame).bottom - gi.top))
+        key('Enter')
+        await tick(250)
+        ok('裁掉的是下面一半', img().getAttribute('data-crop') === '0,0,200,50', img().getAttribute('data-crop'))
+        const cut2 = await sample(img().getAttribute('src'))
+        ok('裁出来的位图确实是 200×50', cut2.w === 200 && cut2.h === 50, `${cut2.w}×${cut2.h}`)
+        ok('拉伸的宽高比没被裁掉', /aspect-ratio/.test(img().getAttribute('style') || ''), img().getAttribute('style'))
+        ok(
+          '显示尺寸不变（裁的是可见范围，不是盒子）',
+          img().getAttribute('width') === '200' && near(rectOf(img()).height, 200, 2),
+          `${img().getAttribute('width')} / ${Math.round(rectOf(img()).height)}`
+        )
+
+        /* ============ 十四、宽图被便签夹窄后再裁剪（复审抓出来的 bug） ============ */
+        // 老实现拿 width 属性当显示宽度，夹窄过的图裁完会被顶回整宽（等于没缩）
+        editorBox.style.width = '150px'
+        await tick(60)
+        await load(`<p><img src="${BASE}" width="2000"></p>`)
+        const im9 = img()
+        const disp0 = rectOf(im9).width
+        ok(
+          '超宽的图被便签夹窄显示（属性仍是 2000）',
+          im9.getAttribute('width') === '2000' && disp0 < 200,
+          `属性 ${im9.getAttribute('width')} / 实际显示 ${Math.round(disp0)}`
+        )
+        pd(im9, rectOf(im9).left + 5, rectOf(im9).top + 5)
+        await tick(40)
+        await enterCrop()
+        await drag('w', disp0 / 2, 0) // 屏幕上收到一半
+        key('Enter')
+        await tick(250)
+        ok('夹窄状态下裁剪：保留的是右半张', img().getAttribute('data-crop') === '100,0,100,100', img().getAttribute('data-crop'))
+        ok(
+          '显示宽度按比例减半，没被顶回整宽',
+          near(Number(img().getAttribute('width')), disp0 / 2, 2),
+          `${img().getAttribute('width')} vs ${Math.round(disp0 / 2)}`
+        )
+        editorBox.style.width = ''
+
         const passed = checks.filter((c) => c.pass).length
         return { allPassed: passed === checks.length, passed, total: checks.length, checks }
       }

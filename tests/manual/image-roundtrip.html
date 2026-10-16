@@ -125,8 +125,10 @@
         await new Promise((r) => setTimeout(r, 60)) // 等 MutationObserver 回调跑完
         const afterDom = changes
 
-        // 编辑器关掉时（裁剪模式要禁输入），user 源的改动会被 Quill 丢掉：
-        // 所以提交裁剪必须先把编辑器打开。这条是踩过的坑，留个断言盯着。
+        // 编辑器一旦被关掉（enable(false)），user 源的改动会被 Quill 直接丢掉：
+        // 所以将来若真在裁剪模式里禁用编辑器，提交前必须先 enable(true)。
+        // 现在裁剪模式没有禁用编辑器（和 Word 一样，裁剪中仍能编辑正文），
+        // 这条断言是留着盯这个坑的，别删。
         q7.enable(false)
         q7.updateContents(new Delta().retain(0).delete(1).insert({ image: PNG }, { width: '70' }), 'user')
         const ignoredWhileDisabled = q7.root.querySelector('img').getAttribute('width') === null

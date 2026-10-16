@@ -97,6 +97,19 @@ test('裁剪：拖角同时改两条边', () => {
   assert.deepStrictEqual(cropByDrag({ dir: 'se', dx: -50, dy: -30, rect, bounds }), { x: 0, y: 0, w: 450, h: 270 })
 })
 
+test('裁剪：自由拉伸过的图横纵比例不同时，两边各按各的换算', () => {
+  const rect = { x: 0, y: 0, w: 200, h: 100 }
+  const bounds = { w: 200, h: 100 }
+  // 横向 0.5（屏幕 50px = 原图 100px）、纵向 2（屏幕 50px = 原图 25px）
+  assert.deepStrictEqual(cropByDrag({ dir: 'w', dx: 50, rect, bounds, scale: 0.5, scaleY: 2 }), { x: 100, y: 0, w: 100, h: 100 })
+  assert.deepStrictEqual(cropByDrag({ dir: 'n', dy: 50, rect, bounds, scale: 0.5, scaleY: 2 }), { x: 0, y: 25, w: 200, h: 75 })
+  // 不给 scaleY 时跟 scale 走，老行为不变（这里纵向也按 0.5 换算：25px → 原图 50px）
+  assert.deepStrictEqual(cropByDrag({ dir: 'w', dx: 50, rect, bounds, scale: 0.5 }), { x: 100, y: 0, w: 100, h: 100 })
+  assert.deepStrictEqual(cropByDrag({ dir: 'n', dy: 25, rect, bounds, scale: 0.5 }), { x: 0, y: 50, w: 200, h: 50 })
+  // 脏数据（0/NaN/负数）退回按横向比例算，不炸
+  assert.deepStrictEqual(cropByDrag({ dir: 'n', dy: 25, rect, bounds, scale: 0.5, scaleY: 0 }), { x: 0, y: 50, w: 200, h: 50 })
+})
+
 test('裁剪：结果一律是整数，且始终在边界内', () => {
   const rect = { x: 1, y: 2, w: 333, h: 177 }
   const bounds = { w: 336, h: 200 }

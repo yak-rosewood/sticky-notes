@@ -136,21 +136,23 @@ export function installImageEditor(Quill, quill, opts) {
     let nextGhostSrc = null
 
     if (crop) {
-      // d = 屏幕上 1px 等于多少原图像素。分母必须是「当前显示的那块」的宽度
-      // （已经裁过一次时就是那次裁完的宽度），不是正在拖的矩形 ——
+      // d = 屏幕上 1px 等于多少原图像素。分母必须是「当前显示的那块」的尺寸
+      // （已经裁过一次时就是那次裁完的位图大小），不是正在拖的矩形 ——
       // 用后者算，一拖尺度就跟着变，整张图会跟着抖。
+      // 横向纵向分开算：Shift 自由拉伸过的图两边比例不一样，共用一个数会错位。
       const d = crop.committed.w > 0 ? imgBox.w / crop.committed.w : 1
+      const dY = crop.committed.h > 0 ? imgBox.h / crop.committed.h : 1
       ghostBox = {
         x: imgBox.x - crop.committed.x * d,
-        y: imgBox.y - crop.committed.y * d,
+        y: imgBox.y - crop.committed.y * dY,
         w: crop.w * d,
-        h: crop.h * d
+        h: crop.h * dY
       }
       keepBox = {
         x: ghostBox.x + crop.rect.x * d,
-        y: ghostBox.y + crop.rect.y * d,
+        y: ghostBox.y + crop.rect.y * dY,
         w: crop.rect.w * d,
-        h: crop.rect.h * d
+        h: crop.rect.h * dY
       }
       setBox(maskTop, { x: ghostBox.x, y: ghostBox.y, w: ghostBox.w, h: keepBox.y - ghostBox.y })
       setBox(maskBottom, {
@@ -263,8 +265,7 @@ export function installImageEditor(Quill, quill, opts) {
     crop = null
     preview = null
     ghostSrc = null
-    armAt = 0
-    armUntil = 0
+    disarmFlatten()
     cover.classList.add('hidden')
     ghost.classList.add('hidden')
     ghost.removeAttribute('src')
@@ -347,7 +348,9 @@ export function installImageEditor(Quill, quill, opts) {
           dx: 0,
           dy: 0,
           rect0: { ...crop.rect },
-          scale: start.width / crop.committed.w, // 屏幕上 1px = 多少原图像素
+          // 屏幕上 1px = 多少原图像素（横纵各一个，自由拉伸过的图不一样）
+          scale: start.width / crop.committed.w,
+          scaleY: start.height / crop.committed.h,
           bounds: { w: crop.w, h: crop.h }
         }
       : {
@@ -370,7 +373,8 @@ export function installImageEditor(Quill, quill, opts) {
           dy,
           rect: st.rect0,
           bounds: st.bounds,
-          scale: st.scale
+          scale: st.scale,
+          scaleY: st.scaleY
         })
       } else {
         const r = resizeByDrag({
@@ -466,6 +470,9 @@ export function installImageEditor(Quill, quill, opts) {
     }
     if (!sel || sel.img !== img || !img.isConnected) return
 
+    // 保持缩放比例要用「现在屏幕上有多宽」，不是 width 属性：
+    // 属性比便签还宽时图被 max-width:100% 夹窄了，实际显示比属性窄得多
+    const shownW = Math.round(img.getBoundingClientRect().width)
     const wAttr = Number(img.getAttribute('width'))
     crop = {
       origSrc,
@@ -473,7 +480,8 @@ export function installImageEditor(Quill, quill, opts) {
       h: bmp.naturalHeight,
       rect: normalizeCrop(parseCrop(img.getAttribute('data-crop')), bmp.naturalWidth, bmp.naturalHeight),
       committed,
-      prevDisplayW: wAttr > 0 ? wAttr : null,
+      prevDisplayW: shownW > 0 ? shownW : wAttr > 0 ? wAttr : null,
+      style: img.getAttribute('style') || null, // 自由拉伸的宽高比要跟着走
       outMime: plan.mime
     }
     if (plan.warn) toast(plan.warn)
@@ -549,14 +557,14 @@ export function installImageEditor(Quill, quill, opts) {
         : scaleByCrop(state.prevDisplayW, state.committed.w, rect.w)
 
     exitCrop()
-    replaceImage(
-      {
-        width: String(clampW(displayW)),
-        'data-orig': state.origSrc,
-        'data-crop': formatCrop(rect)
-      },
-      newSrc
-    )
+    const attrs = {
+      width: String(clampW(displayW)),
+      'data-orig': state.origSrc,
+      'data-crop': formatCrop(rect)
+    }
+    // 自由拉伸过的图：宽高比要留着，否则裁一刀会把拉伸打回原形
+    if (state.style) attrs.style = state.style
+    replaceImage(attrs, newSrc)
     toast('已裁剪（Ctrl+Z 可撤销）')
   }
 
@@ -575,6 +583,14 @@ export function installImageEditor(Quill, quill, opts) {
     toast('已恢复原始尺寸')
   }
 
+  // 二次确认的文案要能收回去，不然换个图还挂着「确认丢掉原图？」
+  function disarmFlatten() {
+    armAt = 0
+    armUntil = 0
+    btnFlatten.textContent = '🧹 瘦身'
+    btnFlatten.classList.remove('img-tb-armed')
+  }
+
   function flattenImage() {
     const img = sel && sel.img
     if (!img || !img.getAttribute('data-orig')) return
@@ -586,21 +602,13 @@ export function installImageEditor(Quill, quill, opts) {
       btnFlatten.textContent = '确认丢掉原图？'
       btnFlatten.classList.add('img-tb-armed')
       setTimeout(() => {
-        if (Date.now() > armUntil) {
-          armAt = 0
-          armUntil = 0
-          btnFlatten.textContent = '🧹 瘦身'
-          btnFlatten.classList.remove('img-tb-armed')
-        }
+        if (Date.now() > armUntil) disarmFlatten()
       }, 3200)
       toast('再点一次就丢掉原图（以后裁剪拉不回去了）')
       return
     }
     if (now < armAt) return
-    armAt = 0
-    armUntil = 0
-    btnFlatten.textContent = '🧹 瘦身'
-    btnFlatten.classList.remove('img-tb-armed')
+    disarmFlatten()
     applyFormats({ 'data-orig': null, 'data-crop': null })
     toast('已丢掉原图，便签变小了；这张图以后拉不回裁剪前的样子')
   }
@@ -621,10 +629,12 @@ export function installImageEditor(Quill, quill, opts) {
   }
 
   /* ---------------- 事件接线 ---------------- */
-  // 单击图片 = 选中它（放在捕获阶段，免得被 Quill 的选择逻辑吞掉）
+  // 单击图片 = 选中它（放在捕获阶段，免得被 Quill 的选择逻辑吞掉）。
+  // 只看左键：右键是弹菜单，别顺手把选中框和 8 个手柄也画到菜单底下
   editorBox.addEventListener(
     'pointerdown',
     (e) => {
+      if (e.button !== 0) return
       const img = e.target && e.target.closest ? e.target.closest('img') : null
       if (isOurImg(img)) {
         if (!sel || sel.img !== img) select(img)
@@ -647,7 +657,7 @@ export function installImageEditor(Quill, quill, opts) {
   })
 
   // 捕获阶段拦：回车必须在编辑器插换行之前被截住。
-  // Esc 只做自己那份（不 stopPropagation），免得顺带把右键菜单的 Esc 吞了
+  // 裁剪时 Esc 只归我们管（stopPropagation），普通选中时放行给别人的 Esc 处理
   document.addEventListener(
     'keydown',
     (e) => {

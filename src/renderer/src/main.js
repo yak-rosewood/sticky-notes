@@ -358,6 +358,9 @@ function initNote() {
 
   imgMenu.addEventListener('click', async (e) => {
     const b = e.target.closest('button[data-act]')
+    // 别让这次点击冒泡出去：图片编辑层把「点别处」当成完成裁剪，
+    // 在菜单上点一下不该顺手把裁剪提交了
+    e.stopPropagation()
     if (!b) return
     imgMenu.classList.add('hidden')
     if (b.dataset.act === 'copy') {
