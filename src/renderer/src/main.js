@@ -1,6 +1,13 @@
 import Quill from 'quill'
 import 'quill/dist/quill.snow.css'
 import './style.css'
+import { installNoteImage } from './note-image.js'
+import { installImageEditor } from './image-editor.js'
+import { QUILL_OPTIONS, loadNoteHtml } from './quill-setup.js'
+
+// 图片属性（width / data-crop / data-orig 等）要能存成 HTML 再读回来，
+// 得先顶掉 Quill 内置的 image blot
+installNoteImage(Quill)
 
 const el = (id) => document.getElementById(id)
 
@@ -14,17 +21,9 @@ function initNote() {
   let noteId = null
   let pinned = true
 
-  const quill = new Quill('#editor', {
-    theme: 'snow',
-    modules: {
-      toolbar: false,
-      // 放宽可拖入的图片格式（Quill 默认只认 png/jpeg），插入位置仍按落点计算
-      uploader: {
-        mimetypes: ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/bmp', 'image/avif', 'image/svg+xml']
-      }
-    },
-    placeholder: '写点什么… 可直接粘贴或拖入图片'
-  })
+  // 统一配置在 quill-setup.js：里面有 history.userOnly 那个防丢数据的开关，
+  // 自检脚本用的也是同一份，免得两边跑的不是一个东西
+  const quill = new Quill('#editor', QUILL_OPTIONS)
 
   function applyColor(color) {
     document.body.style.setProperty('--note-color', color)
@@ -152,7 +151,7 @@ function initNote() {
     pinned = !!data.pinned
     renderPin()
     applyColor(data.color)
-    quill.setContents(quill.clipboard.convert({ html: data.html || '' }))
+    loadNoteHtml(quill, data.html)
   })
 
   // 主进程退出前会发 note:flush：把最新内容立刻存盘，然后回执
@@ -378,6 +377,17 @@ function initNote() {
     if (e.key === 'Escape') imgMenu.classList.add('hidden')
   })
   window.addEventListener('blur', () => imgMenu.classList.add('hidden'))
+
+  // ---------------- 图片选中 / 拖拽缩放 / 裁剪 ----------------
+  // 单击图片出选中框和手柄，✂ 进裁剪模式（Word 那种：原图留着，手柄随时能拖回来）
+  installImageEditor(Quill, quill, {
+    root: el('app'),
+    editorBox,
+    toast,
+    save: saveContent,
+    copyImage: (src) => window.sticky.copyImage([src]),
+    saveImageAs: (src) => window.sticky.saveImageAs(src)
+  })
 }
 
 // ---------------- 管理面板 ----------------

@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <title>便签图片：属性往返 + 撤销 自检</title>
+    <link rel="stylesheet" href="/node_modules/quill/dist/quill.snow.css" />
+    <style>
+      body { font: 13px/1.5 "Microsoft YaHei", sans-serif; }
+      .box { margin-top: 16px; }
+    </style>
+  </head>
+  <body>
+    <script src="/node_modules/quill/dist/quill.js"></script>
+    <script type="module">
+      import { installNoteImage } from '/src/renderer/src/note-image.js'
+      import { QUILL_OPTIONS, loadNoteHtml } from '/src/renderer/src/quill-setup.js'
+
+      const Quill = window.Quill
+      installNoteImage(Quill)
+
+      const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8AAAwAB/AHh9SjJAAAAAElFTkSuQmCC'
+      const ORIG = PNG.replace('CAYAAAAfFcSJ', 'CAYAAAAfFcSK') // 假装是另一张图（原图）
+
+      // 一切都按便签窗口里的真实配置来：同一份 QUILL_OPTIONS、同一个载入函数
+      const mk = () => new Quill(document.body.appendChild(document.createElement('div')), QUILL_OPTIONS)
+
+      window.__run = async () => {
+        const checks = []
+        const ok = (name, pass, extra) => checks.push({ name, pass: !!pass, extra: extra === undefined ? '' : String(extra) })
+        const ops = (q) => JSON.stringify(q.getContents().ops)
+
+        // ============ 一、属性往返：拖拽/裁剪的结果能不能存住 ============
+        const quill = mk()
+        quill.setContents([{ insert: { image: PNG }, attributes: { width: '300', 'data-crop': '1,2,3,4' } }])
+        const img = quill.root.querySelector('img')
+        ok('setContents 带属性 → width 落到 DOM', img && img.getAttribute('width') === '300', img && img.getAttribute('width'))
+        ok('setContents 带属性 → data-crop 落到 DOM', img && img.getAttribute('data-crop') === '1,2,3,4', img && img.getAttribute('data-crop'))
+
+        const idx = quill.getIndex(Quill.find(img))
+        ok('能按 DOM 找到图片在文档里的下标', idx === 0, idx)
+        quill.formatText(idx, 1, { width: '250', 'data-orig': ORIG, 'data-crop': '2,3,40,50', style: 'height:auto;aspect-ratio:1.5' }, 'user')
+        const img2 = quill.root.querySelector('img')
+        ok('formatText → width', img2.getAttribute('width') === '250', img2.getAttribute('width'))
+        ok('formatText → data-orig', img2.getAttribute('data-orig') === ORIG, String(img2.getAttribute('data-orig')).slice(0, 40))
+        ok('formatText → data-crop', img2.getAttribute('data-crop') === '2,3,40,50', img2.getAttribute('data-crop'))
+        ok('formatText → style', img2.getAttribute('style') === 'height:auto;aspect-ratio:1.5', img2.getAttribute('style'))
+
+        const attrs = quill.getContents().ops[0].attributes || {}
+        ok('Delta 层保留了 width', attrs.width === '250', JSON.stringify(attrs.width))
+        ok('Delta 层保留了 data-crop', attrs['data-crop'] === '2,3,40,50', JSON.stringify(attrs['data-crop']))
+
+        const html = quill.getSemanticHTML()
+        ok('存盘 HTML 带 width', /width="250"/.test(html))
+        ok('存盘 HTML 带 data-crop', /data-crop="2,3,40,50"/.test(html))
+        ok('存盘 HTML 带 data-orig', html.includes(ORIG))
+        ok('存盘 HTML 带 style', /aspect-ratio/.test(html))
+
+        // 重启后读回：新实例 + 和便签窗口一模一样的载入函数
+        const q2 = mk()
+        loadNoteHtml(q2, html)
+        const img3 = q2.root.querySelector('img')
+        ok('读回后仍是图片', !!img3)
+        ok('读回后 width 还在', img3 && img3.getAttribute('width') === '250', img3 && img3.getAttribute('width'))
+        ok('读回后 data-crop 还在', img3 && img3.getAttribute('data-crop') === '2,3,40,50', img3 && img3.getAttribute('data-crop'))
+        ok('读回后 data-orig 还在', img3 && img3.getAttribute('data-orig') === ORIG, String(img3 && img3.getAttribute('data-orig')).slice(0, 40))
+        ok('读回后 style 还在', img3 && img3.getAttribute('style') === 'height:auto;aspect-ratio:1.5', img3 && img3.getAttribute('style'))
+        ok('读回后 src 还是原图', img3 && img3.getAttribute('src') === PNG)
+
+        // ============ 二、撤销：载入不算一步，编辑操作要能撤 ============
+        // （userOnly:true + 载入后 clear，就是为这几条服务的）
+        const q3 = mk()
+        loadNoteHtml(q3, '<p>hello</p>')
+        q3.history.undo()
+        ok('打开便签后直接 Ctrl+Z 不能动内容', /hello/.test(q3.getText()), ops(q3))
+
+        q3.deleteText(0, 1, 'user')
+        ok('删字之后内容确实变了', q3.getText() === 'ello\n', JSON.stringify(q3.getText()))
+        q3.history.undo()
+        ok('删字能撤销回来', q3.getText() === 'hello\n', JSON.stringify(q3.getText()))
+
+        const q4 = mk()
+        loadNoteHtml(q4, `<p><img src="${PNG}"></p>`)
+        const Delta = Quill.import('delta')
+        q4.updateContents(new Delta().retain(0).delete(1).insert({ image: ORIG }, { width: '180', 'data-crop': '5,6,7,8', 'data-orig': PNG }), 'user')
+        const img4 = q4.root.querySelector('img')
+        ok('换图后 src 已换', img4.getAttribute('src') === ORIG)
+        ok('换图后带上了 width', img4.getAttribute('width') === '180', img4.getAttribute('width'))
+        ok('换图后带上了 data-crop', img4.getAttribute('data-crop') === '5,6,7,8', img4.getAttribute('data-crop'))
+        q4.history.undo()
+        const img5 = q4.root.querySelector('img')
+        ok('撤销裁剪后回到原图', img5 && img5.getAttribute('src') === PNG, ops(q4))
+        ok('撤销裁剪后 width 也退回去了', img5 && !img5.hasAttribute('width'), img5 && img5.getAttribute('width'))
+        ok('撤销裁剪后 data-crop 没了', img5 && !img5.hasAttribute('data-crop'), img5 && img5.getAttribute('data-crop'))
+
+        // 拖拽缩放也要能撤销
+        const q5 = mk()
+        loadNoteHtml(q5, `<p><img src="${PNG}" width="100"></p>`)
+        q5.formatText(0, 1, { width: '400' }, 'user')
+        ok('拖拽改宽度生效', q5.root.querySelector('img').getAttribute('width') === '400')
+        q5.history.undo()
+        ok('宽度能撤销回 100', q5.root.querySelector('img').getAttribute('width') === '100', q5.root.querySelector('img').getAttribute('width'))
+
+        // ============ 三、红线：判空与纯图便签不受影响 ============
+        const q6 = mk()
+        loadNoteHtml(q6, `<p><img src="${PNG}" width="120"></p>`)
+        ok('只贴图时 getLength() 仍是 2', q6.getLength() === 2, q6.getLength())
+        ok('只贴图时 getText() 仍是空', q6.getText().replace(/\n/g, '') === '', JSON.stringify(q6.getText()))
+
+        // 复制图片取选区内容时，op 结构必须还是 {insert:{image:...}}（复制/剪切那条红线靠它认图）
+        const embedOps = q6.getContents(0, 1).ops
+        ok('图片 op 仍是 {insert:{image}} 结构', typeof embedOps[0].insert === 'object' && typeof embedOps[0].insert.image === 'string', JSON.stringify(Object.keys(embedOps[0].insert || {})))
+
+        // ============ 四、直接改 DOM 属性会不会惊动 Quill ============
+        // 裁剪模式下图要临时换成原图（src/width/style 都是直接改 DOM 的），
+        // Quill 的 Scroll 挂了 MutationObserver(attributes:true)，必须确认它不会因此重算内容。
+        const q7 = mk()
+        loadNoteHtml(q7, `<p><img src="${PNG}" width="100"></p>`)
+        let changes = 0
+        q7.on('text-change', () => { changes += 1 })
+        const img7 = q7.root.querySelector('img')
+        img7.removeAttribute('width')
+        img7.setAttribute('src', ORIG)
+        img7.style.width = '999px'
+
+        await new Promise((r) => setTimeout(r, 60)) // 等 MutationObserver 回调跑完
+        const afterDom = changes
+
+        // 编辑器关掉时（裁剪模式要禁输入），user 源的改动会被 Quill 丢掉：
+        // 所以提交裁剪必须先把编辑器打开。这条是踩过的坑，留个断言盯着。
+        q7.enable(false)
+        q7.updateContents(new Delta().retain(0).delete(1).insert({ image: PNG }, { width: '70' }), 'user')
+        const ignoredWhileDisabled = q7.root.querySelector('img').getAttribute('width') === null
+        q7.enable(true)
+        q7.updateContents(new Delta().retain(0).delete(1).insert({ image: PNG }, { width: '70' }), 'user')
+
+        await new Promise((r) => setTimeout(r, 60))
+        // 反例（故意留着盯着）：Quill 的 Scroll 挂了 MutationObserver(attributes:true)，
+        // 直接改编辑器里图片的属性会被它重算进 delta，并发出一次 text-change ——
+        // 那就会被 500ms 防抖写进 notes.json，还会进撤销栈。
+        // 结论：裁剪预览一律画在覆盖层上，绝不动编辑器里的 DOM。
+        ok('反例确认：直接改编辑器里的 DOM 属性会触发 text-change（说明不能这么干）', afterDom >= 1, `改完属性后 text-change 次数=${afterDom}`)
+        ok(
+          '编辑器关着时 user 源的改动会被丢掉（提交前必须先 enable(true)）',
+          ignoredWhileDisabled && q7.root.querySelector('img').getAttribute('width') === '70',
+          `关着时被丢=${ignoredWhileDisabled} 开着时生效=${q7.root.querySelector('img').getAttribute('width')}`
+        )
+
+        const passed = checks.filter(c => c.pass).length
+        return { allPassed: passed === checks.length, passed, total: checks.length, checks }
+      }
+    </script>
+  </body>
+</html>

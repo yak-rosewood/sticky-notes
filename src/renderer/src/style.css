@@ -72,7 +72,7 @@ body {
 
 /* 图片右键菜单 */
 #img-menu {
-  position: absolute; z-index: 30;
+  position: absolute; z-index: 60;
   background: #fff; border-radius: 6px; padding: 4px;
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.2);
   -webkit-app-region: no-drag;
@@ -92,7 +92,7 @@ body {
   max-width: calc(100% - 16px);
   background: rgba(0, 0, 0, 0.78); color: #fff;
   font-size: 12px; line-height: 1.4; padding: 5px 10px; border-radius: 12px;
-  z-index: 40; pointer-events: none;
+  z-index: 70; pointer-events: none;
   text-align: center;
 }
 #toast.hidden { display: none; }
@@ -182,3 +182,62 @@ body.manager {
 }
 .mgr-btn:hover { background: #f0f4fa; border-color: #a8c1e0; }
 .mgr-btn:active { background: #e6eef8; }
+
+/* ---------------- 图片编辑层（选中框 / 尺寸手柄 / Word 式裁剪） ----------------
+   全部画在覆盖层上，绝不改编辑器里的 DOM（见 image-editor.js 里那条铁律）。
+   覆盖层本身不吃鼠标，只有手柄和浮动工具条吃 —— 不然便签里就点不动了。 */
+.img-layer {
+  position: absolute; inset: 0; z-index: 50;
+  overflow: hidden; pointer-events: none;
+}
+.img-layer.hidden,
+.img-ghost.hidden,
+.img-cover.hidden,
+.img-frame.hidden,
+.img-tb.hidden,
+.img-tb-group.hidden,
+.img-tb-size.hidden,
+.crop-mask.hidden { display: none; }
+
+/* 预览时盖住编辑器里那张真图，免得新旧两张叠在一起 */
+.img-cover { position: absolute; background: var(--note-color); }
+.img-ghost { position: absolute; pointer-events: none; -webkit-user-drag: none; }
+
+/* 裁掉的部分：压一层半透明灰，保留区照旧 */
+.crop-mask { position: absolute; background: rgba(120, 120, 120, 0.6); }
+
+.img-frame { position: absolute; border: 1px solid #1a73e8; pointer-events: none; }
+.img-frame-crop { border-style: dashed; border-color: #111; }
+
+.img-handle {
+  position: absolute; width: 9px; height: 9px;
+  background: #fff; border: 1px solid #1a73e8; border-radius: 1px;
+  pointer-events: auto;
+}
+.img-frame-crop .img-handle { background: #111; border-color: #111; }
+.ih-nw { left: -5px; top: -5px; cursor: nwse-resize; }
+.ih-n { left: 50%; top: -5px; margin-left: -5px; cursor: ns-resize; }
+.ih-ne { right: -5px; top: -5px; cursor: nesw-resize; }
+.ih-e { right: -5px; top: 50%; margin-top: -5px; cursor: ew-resize; }
+.ih-se { right: -5px; bottom: -5px; cursor: nwse-resize; }
+.ih-s { left: 50%; bottom: -5px; margin-left: -5px; cursor: ns-resize; }
+.ih-sw { left: -5px; bottom: -5px; cursor: nesw-resize; }
+.ih-w { left: -5px; top: 50%; margin-top: -5px; cursor: ew-resize; }
+
+.img-tb {
+  position: absolute; z-index: 2;
+  display: flex; align-items: center; gap: 2px;
+  padding: 2px; background: #fff; border-radius: 6px;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.2);
+  pointer-events: auto; white-space: nowrap;
+}
+.img-tb-group { display: flex; align-items: center; gap: 2px; }
+.img-tb-btn {
+  border: none; background: transparent; cursor: pointer;
+  font-size: 12px; color: #333; padding: 5px 7px; border-radius: 4px;
+}
+.img-tb-btn:hover { background: #eef4fb; }
+.img-tb-primary { color: #1a73e8; font-weight: 600; }
+.img-tb-danger:hover { background: #fdeeee; color: #c0392b; }
+.img-tb-armed { background: #fdeeee; color: #c0392b; }
+.img-tb-size { font-size: 11px; color: #888; padding: 0 6px 0 4px; }

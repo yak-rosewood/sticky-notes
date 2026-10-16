@@ -1,0 +1,343 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <title>便签图片编辑层自检（选中 / 拖拽缩放 / 裁剪）</title>
+    <link rel="stylesheet" href="/node_modules/quill/dist/quill.snow.css" />
+    <link rel="stylesheet" href="/src/renderer/src/style.css" />
+    <style>
+      /* 按便签窗口的样子搭：#app 撑满、flex 竖排，标题栏加编辑器 */
+      #titlebar { flex: none; }
+      #editor { flex: 1; overflow: hidden; }
+    </style>
+  </head>
+  <body>
+    <div id="app">
+      <div id="titlebar"><span class="drag"></span></div>
+      <div id="editor"></div>
+      <div id="toast" class="hidden"></div>
+    </div>
+    <script src="/node_modules/quill/dist/quill.js"></script>
+    <script type="module">
+      import { installNoteImage } from '/src/renderer/src/note-image.js'
+      import { installImageEditor } from '/src/renderer/src/image-editor.js'
+      import { QUILL_OPTIONS, loadNoteHtml } from '/src/renderer/src/quill-setup.js'
+
+      const Quill = window.Quill
+      installNoteImage(Quill)
+
+      const tick = (ms = 60) => new Promise((r) => setTimeout(r, ms))
+      const near = (a, b, tol = 1.5) => Math.abs(a - b) <= tol
+      const rectOf = (el) => el.getBoundingClientRect()
+
+      // 200×100 的图：左半红、右半蓝 —— 裁完能验像素，不只验尺寸
+      function makeBase() {
+        const c = document.createElement('canvas')
+        c.width = 200
+        c.height = 100
+        const ctx = c.getContext('2d')
+        ctx.fillStyle = '#ff0000'
+        ctx.fillRect(0, 0, 100, 100)
+        ctx.fillStyle = '#0000ff'
+        ctx.fillRect(100, 0, 100, 100)
+        return c.toDataURL('image/png')
+      }
+
+      const sample = (src) =>
+        new Promise((resolve) => {
+          const im = new Image()
+          im.onload = () => {
+            const c = document.createElement('canvas')
+            c.width = im.naturalWidth
+            c.height = im.naturalHeight
+            const ctx = c.getContext('2d')
+            ctx.drawImage(im, 0, 0)
+            const p = ctx.getImageData(1, 1, 1, 1).data
+            resolve({ w: im.naturalWidth, h: im.naturalHeight, rgb: [p[0], p[1], p[2]] })
+          }
+          im.src = src
+        })
+
+      const pd = (el, x, y, o = {}) =>
+        el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: x, clientY: y, button: 0, ...o }))
+      const pm = (x, y, o = {}) =>
+        window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: x, clientY: y, ...o }))
+      const pu = (x, y, o = {}) =>
+        window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: x, clientY: y, ...o }))
+      const key = (k) => document.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true }))
+
+      window.__run = async () => {
+        const checks = []
+        const ok = (name, pass, extra) =>
+          checks.push({ name, pass: !!pass, extra: extra === undefined ? '' : String(extra) })
+
+        const BASE = makeBase()
+        const OTHER = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8AAAwAB/AHh9SjJAAAAAElFTkSuQmCC'
+
+        const quill = new Quill('#editor', QUILL_OPTIONS)
+        const editorBox = document.getElementById('editor')
+        const app = document.getElementById('app')
+        const toastEl = document.getElementById('toast')
+        let toasts = []
+        const ed = installImageEditor(Quill, quill, {
+          root: app,
+          editorBox,
+          toast: (m) => {
+            toasts.push(m)
+            toastEl.textContent = m
+          },
+          save: () => {},
+          copyImage: () => Promise.resolve({ ok: true, copied: 1, total: 1 }),
+          saveImageAs: () => Promise.resolve({ ok: true })
+        })
+
+        let changes = 0
+        quill.on('text-change', () => {
+          changes += 1
+        })
+
+        const img = () => quill.root.querySelector('img')
+        const layer = app.querySelector('.img-layer')
+        const frame = app.querySelector('.img-frame')
+        const ghost = app.querySelector('.img-ghost')
+        const sizeLabel = app.querySelector('.img-tb-size')
+        const handle = (d) => frame.querySelector(`.ih-${d}`)
+        const btn = (text) => [...app.querySelectorAll('.img-tb-btn')].find((b) => b.textContent.includes(text))
+        const maskOf = (pos) => app.querySelector(`.crop-mask-${pos}`)
+        const shown = (el) => !el.classList.contains('hidden')
+        const load = async (html) => {
+          ed.cancel()
+          loadNoteHtml(quill, html)
+          await tick(50)
+        }
+        const loadImage = async (attrs = '') => {
+          await load(`<p><img src="${BASE}"${attrs}></p>`)
+          return img()
+        }
+        // 拖一个手柄：给起点和位移，松手后返回
+        const drag = async (dir, dx, dy, o = {}) => {
+          const r = rectOf(handle(dir))
+          const x = r.left + r.width / 2
+          const y = r.top + r.height / 2
+          pd(handle(dir), x, y, o)
+          pm(x + dx, y + dy, o)
+          await tick(20)
+          const mid = { frame: rectOf(frame), html: img().outerHTML, changes }
+          pu(x + dx, y + dy, o)
+          await tick(60)
+          return mid
+        }
+        const enterCrop = async () => {
+          btn('裁剪').click()
+          await tick(120)
+        }
+
+        /* ============ 一、选中与对齐 ============ */
+        await loadImage()
+        const im0 = img()
+        ok('没点之前覆盖层是藏着的', !shown(layer))
+        pd(im0, rectOf(im0).left + 20, rectOf(im0).top + 20)
+        await tick(40)
+        ok('点一下图片就选中了', ed.isSelected())
+        ok('选中后覆盖层出现', shown(layer))
+        ok('八个手柄都在', frame.querySelectorAll('.img-handle').length === 8)
+        const fr = rectOf(frame)
+        const ir = rectOf(im0)
+        ok(
+          '选中框和图片严丝合缝（这是所有几何的基准）',
+          near(fr.left, ir.left) && near(fr.top, ir.top) && near(fr.width, ir.width) && near(fr.height, ir.height),
+          `框 ${Math.round(fr.left)},${Math.round(fr.top)} ${Math.round(fr.width)}×${Math.round(fr.height)} / 图 ${Math.round(ir.left)},${Math.round(ir.top)} ${Math.round(ir.width)}×${Math.round(ir.height)}`
+        )
+        ok('工具条落在便签范围内', rectOf(app.querySelector('.img-tb')).right <= rectOf(app).right + 0.5)
+        ok('没调过尺寸的图不编一个宽度出来', !shown(sizeLabel), sizeLabel.textContent)
+
+        /* ============ 二、拖拽缩放（等比） ============ */
+        const htmlBefore = img().outerHTML
+        changes = 0
+        const mid = await drag('se', 60, 0)
+        ok(
+          '拖拽中只动覆盖层，编辑器里的图一个字节没改',
+          mid.html === htmlBefore && mid.changes === 0,
+          `html 变了=${mid.html !== htmlBefore} 期间 text-change=${mid.changes}`
+        )
+        ok('拖拽中预览框已经跟手变大', near(mid.frame.width, ir.width + 60, 2), Math.round(mid.frame.width))
+        ok('松手后宽度落定（200+60）', img().getAttribute('width') === '260', img().getAttribute('width'))
+        ok('等比缩放不写 height（写了会被 max-width 压扁）', !img().getAttribute('style'), img().getAttribute('style'))
+        ok('缩放高度按比例（260 : 130）', near(rectOf(img()).height, 130, 2), Math.round(rectOf(img()).height))
+        ok('提交只产生一次 text-change（= 一步撤销）', changes === 1, changes)
+        ok('松手后尺寸提示更新成新宽度', sizeLabel.textContent === '宽 260px', sizeLabel.textContent)
+        quill.history.undo()
+        await tick(60)
+        ok('Ctrl+Z 能撤销缩放', !img().getAttribute('width'), img().getAttribute('width'))
+        ok('撤销后显示宽度回到 200', near(rectOf(img()).width, 200, 2), Math.round(rectOf(img()).width))
+
+        /* ============ 三、自由缩放（按 Shift） ============ */
+        await drag('se', 40, -20, { shiftKey: true })
+        ok('自由缩放：宽高各跟各的', img().getAttribute('width') === '240', img().getAttribute('width'))
+        ok('自由缩放记下宽高比，窄窗下面图片不会被压扁', /aspect-ratio/.test(img().getAttribute('style') || ''), img().getAttribute('style'))
+        ok('自由缩放的显示高度就是拖出来的高度', near(rectOf(img()).height, 80, 2), Math.round(rectOf(img()).height))
+        quill.history.undo()
+        await tick(50)
+
+        /* ============ 四、裁剪模式 ============ */
+        await loadImage()
+        const im1 = img()
+        pd(im1, rectOf(im1).left + 20, rectOf(im1).top + 20)
+        await tick(40)
+        toasts = []
+        await enterCrop()
+        ok('进入裁剪模式', ed.isBusy())
+        ok('原图铺在覆盖层上（不碰编辑器里的图）', shown(ghost) && ghost.src === BASE)
+        ok('四块遮罩都在', ['top', 'right', 'bottom', 'left'].every((p) => shown(maskOf(p))))
+        ok('裁剪模式下选中框变虚线', frame.classList.contains('img-frame-crop'))
+        ok('裁剪模式换了另一组按钮', shown(btn('完成').parentElement) && !shown(btn('重设').parentElement))
+        ok('还没裁时保留区就是整张图', sizeLabel.textContent === '保留 200×100', sizeLabel.textContent)
+        const gr = rectOf(ghost)
+        ok(
+          '原图对齐到真图上（1:1 时两张完全重合）',
+          near(gr.left, rectOf(im1).left) && near(gr.width, rectOf(im1).width) && near(gr.height, rectOf(im1).height),
+          `${Math.round(gr.left)}/${Math.round(rectOf(im1).left)} ${Math.round(gr.width)}`
+        )
+        ok('还没裁时四块遮罩都是零面积', near(rectOf(maskOf('top')).height, 0) && near(rectOf(maskOf('left')).width, 0))
+        ok('裁剪提示有说清怎么操作', toasts.some((t) => t.includes('回车')), toasts.join('|'))
+
+        /* ============ 五、拖黑手柄 ============ */
+        const htmlCropBefore = img().outerHTML
+        changes = 0
+        const cropMid = await drag('w', 100, 0)
+        ok('拖手柄时编辑器里的图仍然没被动过', cropMid.html === htmlCropBefore && cropMid.changes === 0, `changes=${cropMid.changes}`)
+        ok('保留区跟着收到 100×100', sizeLabel.textContent === '保留 100×100', sizeLabel.textContent)
+        const frc = rectOf(frame)
+        ok('保留框左边缘正好停在中线上', near(frc.left, rectOf(im1).left + 100, 2), Math.round(frc.left - rectOf(im1).left))
+        ok('左边的遮罩铺满被裁掉的那半', near(rectOf(maskOf('left')).width, 100, 2), Math.round(rectOf(maskOf('left')).width))
+        ok('右边的遮罩没有面积', near(rectOf(maskOf('right')).width, 0, 2))
+
+        /* ============ 六、提交裁剪 ============ */
+        changes = 0
+        key('Enter')
+        await tick(200)
+        const im2 = img()
+        ok('回车后退出裁剪模式', !ed.isBusy())
+        ok('原图和遮罩都收起来了', !shown(ghost) && !shown(maskOf('left')))
+        ok('裁完图片还保持选中（可以接着裁第二刀）', shown(frame) && frame.classList.contains('img-frame-crop') === false)
+        ok('工具条换回常规那组', shown(btn('重设').parentElement) && !shown(btn('完成').parentElement))
+        ok('src 换成了裁好的新图', im2.getAttribute('src') !== BASE && im2.getAttribute('src').startsWith('data:image/png'), im2.getAttribute('src').slice(0, 24))
+        ok('裁剪参数记在 data-crop 上', im2.getAttribute('data-crop') === '100,0,100,100', im2.getAttribute('data-crop'))
+        ok('原图完整留在 data-orig 上（非破坏性）', im2.getAttribute('data-orig') === BASE)
+        ok('显示宽度按比例收缩（100 : 100）', im2.getAttribute('width') === '100', im2.getAttribute('width'))
+        const cut = await sample(im2.getAttribute('src'))
+        ok('裁出来的位图是 100×100', cut.w === 100 && cut.h === 100, `${cut.w}×${cut.h}`)
+        ok('裁出来的是右半张（蓝色）', cut.rgb[2] > 200 && cut.rgb[0] < 60, JSON.stringify(cut.rgb))
+        ok('提交裁剪一步撤销', changes === 1, changes)
+        ok('红线：图片 op 还是 {insert:{image}}', typeof quill.getContents(0, 1).ops[0].insert.image === 'string')
+        ok('红线：只有一张图时 getLength() 仍是 2', quill.getLength() === 2, quill.getLength())
+        quill.history.undo()
+        await tick(80)
+        ok('Ctrl+Z 撤销裁剪 → 回到原图', img().getAttribute('src') === BASE)
+        ok('撤销后 data-crop 也没了', !img().hasAttribute('data-crop') && !img().hasAttribute('data-orig'))
+
+        /* ============ 七、Esc 取消 ============ */
+        await loadImage()
+        const im3 = img()
+        pd(im3, rectOf(im3).left + 20, rectOf(im3).top + 20)
+        await tick(40)
+        await enterCrop()
+        await drag('e', -80, 0)
+        const htmlBeforeEsc = img().outerHTML
+        const changesBeforeEsc = changes
+        key('Escape')
+        await tick(80)
+        ok('Esc 退出裁剪模式', !ed.isBusy())
+        ok('Esc 之后内容一点没变', img().outerHTML === htmlBeforeEsc && changes === changesBeforeEsc)
+        ok('Esc 只是取消裁剪，图片还是选中的', ed.isSelected() && shown(frame) && !frame.classList.contains('img-frame-crop'))
+        ok('Esc 之后覆盖层上不留残影', !shown(ghost) && !shown(maskOf('left')))
+
+        /* ============ 八、重设 ============ */
+        await loadImage()
+        const im4 = img()
+        pd(im4, rectOf(im4).left + 20, rectOf(im4).top + 20)
+        await tick(40)
+        ok('干净的图不显示「重设」', !shown(btn('重设')))
+        await enterCrop()
+        await drag('w', 60, 0)
+        key('Enter')
+        await tick(200)
+        ok('裁过之后出现「重设」', shown(btn('重设')))
+        btn('重设').click()
+        await tick(150)
+        ok('重设 → 回到原图', img().getAttribute('src') === BASE)
+        ok('重设 → 裁剪参数和宽度都清干净', !img().hasAttribute('data-crop') && !img().hasAttribute('width') && !img().hasAttribute('data-orig'))
+
+        /* ============ 九、瘦身（二次确认） ============ */
+        await enterCrop()
+        await drag('w', 60, 0)
+        key('Enter')
+        await tick(200)
+        ok('裁完之后原图还留着（这是非破坏性的代价）', !!img().getAttribute('data-orig'))
+        toasts = []
+        const flattenBtn = btn('瘦身') // 点下去文案会变，先拿住这个元素
+        flattenBtn.click()
+        await tick(50)
+        ok('第一次点「瘦身」只是问一句，不动手', !!img().getAttribute('data-orig') && flattenBtn.textContent.includes('确认'), flattenBtn.textContent)
+        ok('并且明确说了后果', toasts.some((t) => t.includes('拉不回去')), toasts.join('|'))
+        await tick(300)
+        flattenBtn.click()
+        await tick(80)
+        ok('再点一次才真丢原图', !img().hasAttribute('data-orig'))
+        ok('裁剪参数也一并清掉', !img().hasAttribute('data-crop'))
+        ok('丢原图后「瘦身」按钮消失', !shown(btn('瘦身')))
+
+        /* ============ 十、点别处 ============ */
+        await loadImage()
+        const im5 = img()
+        pd(im5, rectOf(im5).left + 20, rectOf(im5).top + 20)
+        await tick(40)
+        ok('先确认选上了', ed.isSelected())
+        const p = quill.root.querySelector('p') || quill.root
+        pd(p, rectOf(p).left + 2, rectOf(p).top + 2)
+        document.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+        await tick(60)
+        ok('点正文空白处 → 取消选中', !ed.isSelected() && !shown(frame))
+
+        pd(img(), rectOf(img()).left + 20, rectOf(img()).top + 20)
+        await tick(40)
+        await enterCrop()
+        const htmlOutside = img().outerHTML
+        await drag('w', 40, 0)
+        document.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+        await tick(250)
+        ok('裁剪中点别处 = 完成（和 Word 一样，反正能撤销）', !ed.isBusy())
+        ok('确实按拖出来的样子裁了', img().getAttribute('data-crop') === '40,0,160,100', img().getAttribute('data-crop'))
+        ok('内容变了（不是被丢掉）', img().outerHTML !== htmlOutside)
+
+        /* ============ 十一、外链图明确拒绝 ============ */
+        await load(`<p><img src="https://example.com/a.png"></p>`)
+        const im6 = img()
+        pd(im6, 40, 60)
+        await tick(40)
+        toasts = []
+        await enterCrop()
+        ok('外链图不让裁（拿不到像素）', !ed.isBusy())
+        ok('并且告诉用户怎么办', toasts.some((t) => t.includes('外链') && t.includes('拖进便签')), toasts.join('|'))
+
+        /* ============ 十二、便签很窄时不能存出超宽的图 ============ */
+        await loadImage()
+        const im7 = img()
+        editorBox.style.width = '150px'
+        await tick(60)
+        pd(im7, rectOf(im7).left + 10, rectOf(im7).top + 10)
+        await tick(40)
+        await drag('se', 500, 0)
+        const ed2 = editorBox.querySelector('.ql-editor')
+        const cs = getComputedStyle(ed2)
+        const limit = Math.floor(ed2.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight))
+        ok('窄便签里拖到天上去，存下的宽度也会按正文宽度夹住', img().getAttribute('width') === String(limit), `${img().getAttribute('width')} vs ${limit}`)
+        ok('显示的宽度也不超过正文', rectOf(img()).width <= limit + 1, `${Math.round(rectOf(img()).width)} / ${limit}`)
+        editorBox.style.width = ''
+
+        const passed = checks.filter((c) => c.pass).length
+        return { allPassed: passed === checks.length, passed, total: checks.length, checks }
+      }
+    </script>
+  </body>
+</html>
