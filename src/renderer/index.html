@@ -10,8 +10,9 @@
         <div class="drag"></div>
         <button id="btn-pin" class="tb-btn" title="置顶">📌</button>
         <button id="btn-color" class="tb-btn" title="颜色">🎨</button>
+        <button id="btn-tpl" class="tb-btn" title="模板">📋</button>
         <button id="btn-new" class="tb-btn" title="新建便签">＋</button>
-        <button id="btn-close" class="tb-btn" title="关闭">×</button>
+        <button id="btn-close" class="tb-btn" title="收起（保留内容）">×</button>
       </header>
       <div id="palette" class="hidden">
         <button class="swatch" data-color="#fef3c7"></button>
@@ -21,6 +22,12 @@
         <button class="swatch" data-color="#ede9fe"></button>
         <button class="swatch" data-color="#ffedd5"></button>
       </div>
+      <div id="tpl-menu" class="hidden"></div>
+      <div id="img-menu" class="hidden">
+        <button class="img-menu-item" data-act="copy">复制图片</button>
+        <button class="img-menu-item" data-act="saveAs">另存为图片文件…</button>
+      </div>
+      <div id="toast" class="hidden"></div>
       <div id="editor"></div>
     </div>
     <script type="module" src="./src/main.js"></script>

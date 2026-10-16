@@ -5,9 +5,11 @@ export function createTray(wm, autostart) {
   const tray = new Tray(createIcon())
   tray.setToolTip('桌面便签')
 
-  const menu = () => Menu.buildFromTemplate([
+  const build = () => Menu.buildFromTemplate([
+    { label: '便签管理…', click: () => wm.showManager() },
     { label: '新建便签', click: () => wm.create() },
     { label: '显示全部', click: () => wm.showAll() },
+    { label: '全部收起', click: () => wm.collapseAll() },
     { type: 'separator' },
     {
       label: '开机自启',
@@ -19,7 +21,9 @@ export function createTray(wm, autostart) {
     { label: '退出', click: () => app.quit() }
   ])
 
-  tray.setContextMenu(menu())
-  tray.on('click', () => wm.showAll())
+  // 单击托盘图标 → 打开便签管理面板（不做“全部直接弹出”）
+  tray.on('click', () => wm.showManager())
+  // 右键 → 弹出快捷菜单
+  tray.on('right-click', () => tray.popUpContextMenu(build()))
   return tray
 }
