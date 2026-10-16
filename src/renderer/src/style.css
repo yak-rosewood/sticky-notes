@@ -195,6 +195,7 @@ body.manager {
 .img-cover.hidden,
 .img-frame.hidden,
 .img-tb.hidden,
+.img-tb-btn.hidden,
 .img-tb-group.hidden,
 .img-tb-size.hidden,
 .crop-mask.hidden { display: none; }
@@ -227,6 +228,8 @@ body.manager {
 .img-tb {
   position: absolute; z-index: 2;
   display: flex; align-items: center; gap: 2px;
+  /* 便签最小只有 160px 宽，装不下就换行，绝不许伸出窗口外面去 */
+  flex-wrap: wrap; max-width: 100%;
   padding: 2px; background: #fff; border-radius: 6px;
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.2);
   pointer-events: auto; white-space: nowrap;

@@ -91,8 +91,8 @@ export function installImageEditor(Quill, quill, opts) {
 
   const btnCrop = mkBtn(tbNormal, '', '✂ 裁剪', '裁掉不要的部分（原图会留着，随时能拖回来）', enterCrop)
   const btnReset = mkBtn(tbNormal, '', '↺ 重设', '恢复原图与原始尺寸', resetImage)
-  mkBtn(tbNormal, '', '⧉ 复制图片', '复制图片本体，可粘到别的软件', () => actCopy())
-  mkBtn(tbNormal, '', '⭳ 另存为', '把图片存成文件', () => actSaveAs())
+  mkBtn(tbNormal, '', '⧉ 复制', '复制图片本体，可粘到别的软件', () => actCopy())
+  mkBtn(tbNormal, '', '⭳ 另存', '把图片存成文件', () => actSaveAs())
   const btnFlatten = mkBtn(tbNormal, 'img-tb-danger', '🧹 瘦身', '丢掉原图，让便签变小（以后就改不回来了）', flattenImage)
   mkBtn(tbCrop, 'img-tb-primary', '✔ 完成', '完成裁剪（回车）', () => commitCrop())
   mkBtn(tbCrop, '', '✕ 取消', '放弃这次裁剪（Esc）', () => cancelCrop())
@@ -107,14 +107,15 @@ export function installImageEditor(Quill, quill, opts) {
     elm.style.height = Math.max(0, b.h) + 'px'
   }
 
-  // 工具条贴在图上，但永远留在便签看得见的范围里
+  // 工具条贴在图上，但永远留在便签看得见的范围里（便签最小只有 160px 宽，很容易挤）
   function placeToolbar(box, r) {
     const w = tb.offsetWidth || 240
     const h = tb.offsetHeight || 26
     let x = box.x + box.w - w
-    x = Math.max(4, Math.min(x, r.width - w - 4))
+    x = Math.min(Math.max(4, x), Math.max(0, r.width - w)) // 先留边距，但绝不越出右边界
     let y = box.y - h - 6
     if (y < 2) y = Math.min(box.y + box.h + 6, Math.max(2, r.height - h - 4))
+    y = Math.max(0, Math.min(y, Math.max(0, r.height - h)))
     tb.style.left = x + 'px'
     tb.style.top = y + 'px'
   }

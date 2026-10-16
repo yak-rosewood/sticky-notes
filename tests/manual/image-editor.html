@@ -104,7 +104,9 @@
         const handle = (d) => frame.querySelector(`.ih-${d}`)
         const btn = (text) => [...app.querySelectorAll('.img-tb-btn')].find((b) => b.textContent.includes(text))
         const maskOf = (pos) => app.querySelector(`.crop-mask-${pos}`)
-        const shown = (el) => !el.classList.contains('hidden')
+        // 看真实可见性，不看 class：曾经因为 CSS 缺一条规则，
+        // class 加上了但元素照样显示 —— 空心断言就是这么骗过我的
+        const shown = (el) => !!el && el.offsetParent !== null
         const load = async (html) => {
           ed.cancel()
           loadNoteHtml(quill, html)
@@ -395,6 +397,37 @@
           `${img().getAttribute('width')} vs ${Math.round(disp0 / 2)}`
         )
         editorBox.style.width = ''
+
+        /* ============ 十五、便签很窄时（最小 160px）工具条不能跑出窗口 ============ */
+        app.style.width = '170px'
+        await tick(80)
+        await loadImage()
+        const im10 = img()
+        pd(im10, rectOf(im10).left + 5, rectOf(im10).top + 5)
+        await tick(60)
+        const tbEl = app.querySelector('.img-tb')
+        const tbR = rectOf(tbEl)
+        const appR = rectOf(app)
+        ok(
+          '窄便签里工具条不超出右边界',
+          tbR.right <= appR.right + 0.5,
+          `工具条右 ${Math.round(tbR.right)} / 窗口右 ${Math.round(appR.right)}，宽 ${Math.round(tbR.width)}`
+        )
+        ok('窄便签里工具条不超出下边界', tbR.bottom <= appR.bottom + 0.5, `${Math.round(tbR.bottom)} / ${Math.round(appR.bottom)}`)
+        // 只查真正显示着的按钮（没裁过的干净图只有 裁剪/复制/另存 三个）
+        const btns = [...tbEl.querySelectorAll('.img-tb-btn')].filter((b) => b.offsetParent)
+        ok(
+          '窄便签里每个该显示的工具条按钮都完整可见',
+          btns.length === 3 && btns.every((b) => { const r = rectOf(b); return r.left >= appR.left - 0.5 && r.right <= appR.right + 0.5 && r.width > 8 }),
+          btns.map((b) => `${b.textContent.trim()}:${Math.round(rectOf(b).width)}`).join(' ')
+        )
+        await enterCrop()
+        ok('窄便签里也能进裁剪', ed.isBusy())
+        const tbC = rectOf(tbEl)
+        ok('裁剪模式的工具条也在窗口内', tbC.right <= appR.right + 0.5 && tbC.bottom <= appR.bottom + 0.5, `${Math.round(tbC.right)}/${Math.round(tbC.bottom)}`)
+        key('Escape')
+        await tick(60)
+        app.style.width = ''
 
         const passed = checks.filter((c) => c.pass).length
         return { allPassed: passed === checks.length, passed, total: checks.length, checks }
