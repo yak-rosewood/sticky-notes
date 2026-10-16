@@ -107,6 +107,8 @@
         // 看真实可见性，不看 class：曾经因为 CSS 缺一条规则，
         // class 加上了但元素照样显示 —— 空心断言就是这么骗过我的
         const shown = (el) => !!el && el.offsetParent !== null
+        // 从 style 里读宽高比（别直接比字符串：浏览器序列化 style 时会加空格）
+        const arOf = (el) => parseFloat((/aspect-ratio:\s*([\d.]+)/.exec(el.getAttribute('style') || '') || [])[1])
         const load = async (html) => {
           ed.cancel()
           loadNoteHtml(quill, html)
@@ -365,11 +367,44 @@
         ok('裁掉的是下面一半', img().getAttribute('data-crop') === '0,0,200,50', img().getAttribute('data-crop'))
         const cut2 = await sample(img().getAttribute('src'))
         ok('裁出来的位图确实是 200×50', cut2.w === 200 && cut2.h === 50, `${cut2.w}×${cut2.h}`)
-        ok('拉伸的宽高比没被裁掉', /aspect-ratio/.test(img().getAttribute('style') || ''), img().getAttribute('style'))
+        // 拉伸过的图：宽高两轴各按各的比例缩，宽高比按新盒子重写，
+        // 老实现只缩宽度、沿用旧宽高比 —— 纵向拉伸会被越裁越狠
+        ok('拉伸的宽高比按新显示尺寸重写了', near(arOf(img()), 2, 0.01), img().getAttribute('style'))
         ok(
-          '显示尺寸不变（裁的是可见范围，不是盒子）',
-          img().getAttribute('width') === '200' && near(rectOf(img()).height, 200, 2),
+          '显示盒子纵向跟着缩一半（200×100），纵向拉伸仍是 2 倍',
+          img().getAttribute('width') === '200' && near(rectOf(img()).height, 100, 2),
           `${img().getAttribute('width')} / ${Math.round(rectOf(img()).height)}`
+        )
+
+        // 再纵向裁一刀：老实现高度不缩、宽高比不变，拉伸倍数会翻成 4 倍（越裁越歪）
+        await enterCrop()
+        const gi2 = rectOf(img())
+        const gg2 = rectOf(ghost)
+        const gf2 = rectOf(frame)
+        // 已经裁过的图再进裁剪：保留框必须正好盖住当前可见的那一块（比例换算没错位）
+        ok(
+          '二次裁剪：一进去保留框正好盖住当前可见的那块',
+          near(gf2.top, gi2.top, 2) && near(gf2.height, gi2.height, 2) && near(gf2.width, gi2.width, 2),
+          `框 ${Math.round(gf2.top)}/${Math.round(gf2.height)} vs 图 ${Math.round(gi2.top)}/${Math.round(gi2.height)}`
+        )
+        ok(
+          '二次裁剪：原图按同一个放大倍数摊开（上沿对齐，下方那截是已经裁掉的部分）',
+          near(gg2.top, gi2.top, 2) && near(gg2.width, gi2.width, 2) && near(gg2.height, gi2.height * 2, 3),
+          `原图 ${Math.round(gg2.height)} vs 图 ${Math.round(gi2.height)}×2`
+        )
+        await drag('s', 0, -50) // 屏幕 50px ÷ 纵向比例 2 = 原图 25px
+        ok('二次裁剪的换算仍是 2 倍比例', sizeLabel.textContent === '保留 200×25', sizeLabel.textContent)
+        key('Enter')
+        await tick(250)
+        ok('二次裁剪矩形对', img().getAttribute('data-crop') === '0,0,200,25', img().getAttribute('data-crop'))
+        const cut4 = await sample(img().getAttribute('src'))
+        ok(
+          '二次裁剪后纵向拉伸仍是 2 倍，没有翻倍',
+          img().getAttribute('width') === '200' &&
+            cut4.w === 200 &&
+            cut4.h === 25 &&
+            near(rectOf(img()).height / cut4.h, 2, 0.05),
+          `显示 ${img().getAttribute('width')}×${Math.round(rectOf(img()).height)} / 位图 ${cut4.w}×${cut4.h}，纵向倍数 ${(rectOf(img()).height / cut4.h).toFixed(2)}`
         )
 
         /* ============ 十四、宽图被便签夹窄后再裁剪（复审抓出来的 bug） ============ */
@@ -428,6 +463,29 @@
         key('Escape')
         await tick(60)
         app.style.width = ''
+
+        /* ============ 十六、拉伸过的图「横向」裁一刀（纵向拉伸不能被打回原形） ============ */
+        // 老实现沿用旧宽高比：横向裁完宽高比会算错，纵向拉伸直接没了
+        await loadImage()
+        const im11 = img()
+        pd(im11, rectOf(im11).left + 10, rectOf(im11).top + 10)
+        await tick(40)
+        await drag('se', 0, 100, { shiftKey: true }) // 200×100 → 200×200，纵向拉长 2 倍
+        await enterCrop()
+        await drag('w', 100, 0) // 屏幕上左边收一半 → 原图留右半张
+        ok('横向裁的保留区是右半张', sizeLabel.textContent === '保留 100×100', sizeLabel.textContent)
+        key('Enter')
+        await tick(250)
+        ok('横向裁完拿到的就是右半张', img().getAttribute('data-crop') === '100,0,100,100', img().getAttribute('data-crop'))
+        const cut3 = await sample(img().getAttribute('src'))
+        ok('裁出来的位图是 100×100', cut3.w === 100 && cut3.h === 100, `${cut3.w}×${cut3.h}`)
+        ok('像素上确实是原来蓝色的那半张', cut3.rgb[2] > 200 && cut3.rgb[0] < 60, cut3.rgb.join(','))
+        ok(
+          '横向裁完纵向拉伸还在（显示 100×200），没被打回原形',
+          img().getAttribute('width') === '100' && near(rectOf(img()).height, 200, 2),
+          `${img().getAttribute('width')} / ${Math.round(rectOf(img()).height)}`
+        )
+        ok('宽高比按新盒子重写成 0.5', near(arOf(img()), 0.5, 0.01), img().getAttribute('style'))
 
         const passed = checks.filter((c) => c.pass).length
         return { allPassed: passed === checks.length, passed, total: checks.length, checks }

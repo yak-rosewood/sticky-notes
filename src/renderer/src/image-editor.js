@@ -471,9 +471,9 @@ export function installImageEditor(Quill, quill, opts) {
     }
     if (!sel || sel.img !== img || !img.isConnected) return
 
-    // 保持缩放比例要用「现在屏幕上有多宽」，不是 width 属性：
+    // 保持缩放比例要用「现在屏幕上有多大」，不是 width 属性：
     // 属性比便签还宽时图被 max-width:100% 夹窄了，实际显示比属性窄得多
-    const shownW = Math.round(img.getBoundingClientRect().width)
+    const shown = img.getBoundingClientRect()
     const wAttr = Number(img.getAttribute('width'))
     crop = {
       origSrc,
@@ -481,7 +481,8 @@ export function installImageEditor(Quill, quill, opts) {
       h: bmp.naturalHeight,
       rect: normalizeCrop(parseCrop(img.getAttribute('data-crop')), bmp.naturalWidth, bmp.naturalHeight),
       committed,
-      prevDisplayW: shownW > 0 ? shownW : wAttr > 0 ? wAttr : null,
+      prevDisplayW: shown.width > 0 ? Math.round(shown.width) : wAttr > 0 ? wAttr : null,
+      prevDisplayH: shown.height > 0 ? Math.round(shown.height) : null,
       style: img.getAttribute('style') || null, // 自由拉伸的宽高比要跟着走
       outMime: plan.mime
     }
@@ -551,20 +552,23 @@ export function installImageEditor(Quill, quill, opts) {
       return
     }
 
-    // Word 的行为：裁剪只改可见范围，缩放比例不变 → 显示宽度按比例跟着缩
-    const displayW =
-      state.prevDisplayW == null
-        ? rect.w
-        : scaleByCrop(state.prevDisplayW, state.committed.w, rect.w)
+    // Word 的行为：裁剪只改可见范围，缩放比例不变 → 显示尺寸按比例跟着缩。
+    // 提交这一刻重新量一次（裁剪途中可能拖过窗口大小），量不到就用进入时的值。
+    const now = img.getBoundingClientRect()
+    const shownW = now.width > 0 ? now.width : state.prevDisplayW
+    const shownH = now.height > 0 ? now.height : state.prevDisplayH
+    const boxW = scaleByCrop(shownW, state.committed.w, rect.w)
+    // 横向纵向各缩各的：自由拉伸过的图两边比例不同，只缩宽度会越裁越歪
+    const boxH = scaleByCrop(shownH, state.committed.h, rect.h)
 
     exitCrop()
     const attrs = {
-      width: String(clampW(displayW)),
+      width: String(clampW(boxW)),
       'data-orig': state.origSrc,
       'data-crop': formatCrop(rect)
     }
-    // 自由拉伸过的图：宽高比要留着，否则裁一刀会把拉伸打回原形
-    if (state.style) attrs.style = state.style
+    // 自由拉伸过的图：宽高比要按新的显示尺寸重写，否则拉伸会被打回原形
+    if (state.style) attrs.style = `height:auto;aspect-ratio:${(boxW / boxH).toFixed(4)}`
     replaceImage(attrs, newSrc)
     toast('已裁剪（Ctrl+Z 可撤销）')
   }

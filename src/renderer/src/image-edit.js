@@ -92,12 +92,13 @@ export function formatCrop(rect) {
   return `${Math.round(rect.x)},${Math.round(rect.y)},${Math.round(rect.w)},${Math.round(rect.h)}`
 }
 
-// 裁剪后显示尺寸怎么变：保持缩放比例（Word 的行为），裁掉一半显示宽度也减半
-export function scaleByCrop(oldDisplayW, oldCropW, newCropW, min = MIN_DISPLAY) {
-  const w = Number(oldDisplayW)
-  const safe = Number.isFinite(w) && w > 0 ? w : min
-  const a = Number(oldCropW)
-  const b = Number(newCropW)
+// 裁剪后显示尺寸怎么变：保持缩放比例（Word 的行为），裁掉一半显示尺寸也减半。
+// 宽和高都要各算一次 —— 自由拉伸过的图纵横缩放比不一样，只缩宽度会越裁越歪。
+export function scaleByCrop(oldDisplay, oldSpan, newSpan, min = MIN_DISPLAY) {
+  const v = Number(oldDisplay)
+  const safe = Number.isFinite(v) && v > 0 ? v : min
+  const a = Number(oldSpan)
+  const b = Number(newSpan)
   if (!(a > 0) || !(b > 0)) return Math.max(min, Math.round(safe))
   return Math.max(min, Math.round((safe * b) / a))
 }
