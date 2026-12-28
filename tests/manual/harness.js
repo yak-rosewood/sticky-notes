@@ -16,7 +16,27 @@ const TYPES = {
 
 function serve() {
   const server = http.createServer((req, res) => {
-    const file = path.join(ROOT, decodeURIComponent(req.url.split('?')[0]))
+    const urlPath = decodeURIComponent(req.url.split('?')[0])
+    // 实机数据回归用：只读地暴露 STICKY_REAL_NOTES 指向的 notes.json 副本（默认没有）
+    if (urlPath === '/__real') {
+      const real = process.env.STICKY_REAL_NOTES
+      if (!real) {
+        res.writeHead(404)
+        res.end('no real notes')
+        return
+      }
+      fs.readFile(real, (err, buf) => {
+        if (err) {
+          res.writeHead(404)
+          res.end('cannot read real notes')
+          return
+        }
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' })
+        res.end(buf)
+      })
+      return
+    }
+    const file = path.join(ROOT, urlPath)
     if (!file.startsWith(ROOT)) {
       res.writeHead(403)
       res.end('forbidden')

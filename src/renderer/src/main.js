@@ -2,12 +2,16 @@ import Quill from 'quill'
 import 'quill/dist/quill.snow.css'
 import './style.css'
 import { installNoteImage } from './note-image.js'
+import { installNoteFormats } from './note-formats.js'
 import { installImageEditor } from './image-editor.js'
+import { installTextToolbar } from './text-toolbar.js'
 import { QUILL_OPTIONS, loadNoteHtml } from './quill-setup.js'
 
 // 图片属性（width / data-crop / data-orig 等）要能存成 HTML 再读回来，
 // 得先顶掉 Quill 内置的 image blot
 installNoteImage(Quill)
+// 任务方块 / 段落任务属性 / 内联字号
+installNoteFormats(Quill)
 
 const el = (id) => document.getElementById(id)
 
@@ -390,6 +394,14 @@ function initNote() {
     save: saveContent,
     copyImage: (src) => window.sticky.copyImage([src]),
     saveImageAs: (src) => window.sticky.saveImageAs(src)
+  })
+
+  // ---------------- 选中文字工具条（加粗 / 字号 / 任务方块） ----------------
+  installTextToolbar(Quill, quill, {
+    root: el('app'),
+    editorBox,
+    toast,
+    save: saveContent
   })
 }
 

@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <title>便签文字格式：任务方块 / 加粗 / 字号 自检</title>
+    <link rel="stylesheet" href="/node_modules/quill/dist/quill.snow.css" />
+    <link rel="stylesheet" href="/src/renderer/src/style.css" />
+    <style>
+      body { font: 13px/1.5 "Microsoft YaHei", sans-serif; }
+      .nb-test { position: relative; width: 600px; height: 360px; background: #fef3c7; margin: 6px; }
+    </style>
+  </head>
+  <body>
+    <script src="/node_modules/quill/dist/quill.js"></script>
+    <script type="module">
+      import { installNoteImage } from '/src/renderer/src/note-image.js'
+      import { installNoteFormats } from '/src/renderer/src/note-formats.js'
+      import { installTextToolbar } from '/src/renderer/src/text-toolbar.js'
+      import { QUILL_OPTIONS, loadNoteHtml } from '/src/renderer/src/quill-setup.js'
+      import {
+        paragraphsOf,
+        addTasksToSelection,
+        removeTasksFromSelection,
+        toggleTaskAt
+      } from '/src/renderer/src/task-ops.js'
+
+      const Quill = window.Quill
+      installNoteImage(Quill)
+      installNoteFormats(Quill)
+
+      const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8AAAwAB/AHh9SjJAAAAAElFTkSuQmCC'
+
+      let seq = 0
+      function mkDoc(html) {
+        const root = document.createElement('div')
+        root.className = 'nb-test'
+        const editor = document.createElement('div')
+        editor.id = 'tbed-' + (++seq)
+        editor.style.height = '100%'
+        root.appendChild(editor)
+        document.body.appendChild(root)
+        const quill = new Quill(editor, QUILL_OPTIONS)
+        loadNoteHtml(quill, html || '')
+        return { root, editor, quill }
+      }
+
+      const tick = () => new Promise((r) => setTimeout(r, 40))
+
+      window.__run = async () => {
+        const checks = []
+        const ok = (name, pass, extra) => checks.push({ name, pass: !!pass, extra: extra === undefined ? '' : String(extra) })
+
+        // ============ 一、旧笔记载入后原样不动 ============
+        const oldHtml = `<p>课表</p><p><strong>加粗</strong>和文字</p><p><img src="${PNG}"></p>`
+        const t1 = mkDoc(oldHtml)
+        ok('旧笔记载入后语义 HTML 完全不变', t1.quill.getSemanticHTML() === oldHtml, t1.quill.getSemanticHTML())
+
+        // ============ 二、任务方块：加 / 存 / 读回 ============
+        const t2 = mkDoc('<p>第一段</p><p>第二段</p>')
+        const q = t2.quill
+        const n1 = addTasksToSelection(q, { index: 1, length: 0 })
+        ok('给一段加任务返回 1', n1 === 1, n1)
+        const p1 = q.root.querySelectorAll('p')[0]
+        ok('段落得到 data-task="todo"', p1.getAttribute('data-task') === 'todo', p1.getAttribute('data-task'))
+        ok('段首出现一个 task-box', p1.querySelectorAll('.task-box').length === 1)
+        ok('方块在段落最前面', p1.firstElementChild && p1.firstElementChild.classList.contains('task-box'), p1.innerHTML.slice(0, 60))
+        ok('第二段不受影响', q.root.querySelectorAll('p')[1].getAttribute('data-task') === null)
+
+        const html2 = q.getSemanticHTML()
+        ok('存盘 HTML 带 data-task="todo"', /\bdata-task="todo"/.test(html2), html2)
+        ok('存盘 HTML 带 task-box', /\btask-box\b/.test(html2), html2)
+        ok('存盘 HTML 不带保护区文本（\\uFEFF）', !html2.includes('﻿'), JSON.stringify(html2.slice(0, 80)))
+        ok('存盘后正文文字没变', q.getText() === '第一段\n第二段\n', JSON.stringify(q.getText()))
+
+        const t2b = mkDoc(html2)
+        const ps = t2b.quill.root.querySelectorAll('p')
+        ok('读回后段落任务属性还在', ps[0].getAttribute('data-task') === 'todo', ps[0].getAttribute('data-task'))
+        ok('读回后方块还在且只有一个', ps[0].querySelectorAll('.task-box').length === 1 && ps[1].querySelectorAll('.task-box').length === 0)
+        ok('读回后语义 HTML 幂等', t2b.quill.getSemanticHTML() === html2, t2b.quill.getSemanticHTML())
+        ok('读回后文字没丢', t2b.quill.getText() === '第一段\n第二段\n', JSON.stringify(t2b.quill.getText()))
+
+        // ============ 三、点方块：完成 / 恢复，可撤销 ============
+        // 注意：Quill 的 history 会把 1 秒内的连续操作合并成一步撤销，
+        // 所以每个独立断言前先 clear()，免得把「加任务」那一步也一起撤掉
+        const box = q.root.querySelector('.task-box')
+        q.history.clear()
+        const r1 = toggleTaskAt(q, box)
+        ok('点方块 → done', r1 === 'done' && q.root.querySelectorAll('p')[0].getAttribute('data-task') === 'done', q.root.querySelectorAll('p')[0].getAttribute('data-task'))
+        const r2 = toggleTaskAt(q, q.root.querySelector('.task-box'))
+        ok('再点 → 恢复 todo', r2 === 'todo' && q.root.querySelectorAll('p')[0].getAttribute('data-task') === 'todo')
+        q.history.clear()
+        toggleTaskAt(q, q.root.querySelector('.task-box'))
+        q.history.undo()
+        ok('切换完成可以撤销', q.root.querySelectorAll('p')[0].getAttribute('data-task') === 'todo', q.root.querySelectorAll('p')[0].getAttribute('data-task'))
+        q.history.clear()
+        toggleTaskAt(q, q.root.querySelector('.task-box'))
+        const doneHtml = q.getSemanticHTML()
+        ok('完成态 HTML 是 data-task="done"', /\bdata-task="done"/.test(doneHtml), doneHtml)
+
+        // ============ 四、多段选区：每段一个，一步撤销 ============
+        const t3 = mkDoc('<p>甲</p><p>乙</p><p>丙</p>')
+        const q3 = t3.quill
+        const n3 = addTasksToSelection(q3, { index: 0, length: 3 }) // 甲、\n、乙
+        const p3 = q3.root.querySelectorAll('p')
+        ok('多段选区给前两段各加一个方块', n3 === 2 && p3[0].querySelectorAll('.task-box').length === 1 && p3[1].querySelectorAll('.task-box').length === 1, `n=${n3} boxes=${q3.root.querySelectorAll('.task-box').length}`)
+        ok('第三段没被加', p3[2].getAttribute('data-task') === null && p3[2].querySelectorAll('.task-box').length === 0)
+        ok('加方块后文字一个不少', q3.getText() === '甲\n乙\n丙\n', JSON.stringify(q3.getText()))
+        q3.history.undo()
+        const p3u = q3.root.querySelectorAll('p')
+        ok('一次 Ctrl+Z 两段全部撤销', p3u[0].getAttribute('data-task') === null && p3u[1].getAttribute('data-task') === null && q3.root.querySelectorAll('.task-box').length === 0 && q3.root.querySelectorAll('[data-task]').length === 0, q3.getSemanticHTML())
+
+        // ============ 五、选区边界：止于下一段行首不算下一段 ============
+        const t4 = mkDoc('<p>甲乙</p><p>丙丁</p>')
+        const l4 = paragraphsOf(t4.quill, { index: 0, length: 3 }) // 甲乙\n，end=3 是下一段行首
+        ok('选区止于下一段行首只覆盖 1 段', l4.length === 1, l4.length)
+        addTasksToSelection(t4.quill, { index: 0, length: 3 })
+        ok('第二段没有被加任务', t4.quill.root.querySelectorAll('p')[1].getAttribute('data-task') === null)
+        ok('第一段被加了任务', t4.quill.root.querySelectorAll('p')[0].getAttribute('data-task') === 'todo')
+
+        // ============ 六、取消任务：一次撤销，文字不丢 ============
+        const t5 = mkDoc('<p>任务一</p><p>任务二</p><p>普通</p>')
+        const q5 = t5.quill
+        addTasksToSelection(q5, { index: 0, length: 7 }) // 前两段
+        ok('准备：两段都是任务', q5.root.querySelectorAll('.task-box').length === 2 && q5.root.querySelectorAll('[data-task]').length === 2, q5.getSemanticHTML())
+        q5.history.clear()
+        const rem = removeTasksFromSelection(q5, { index: 0, length: q5.getLength() - 1 })
+        ok('取消任务返回 2 段', rem === 2, rem)
+        ok('方块与任务属性全部清掉', q5.root.querySelectorAll('.task-box').length === 0 && q5.root.querySelectorAll('[data-task]').length === 0)
+        ok('取消任务后文字一点没丢', q5.getText() === '任务一\n任务二\n普通\n', JSON.stringify(q5.getText()))
+        q5.history.undo()
+        ok('取消任务能一步撤销', q5.root.querySelectorAll('.task-box').length === 2 && q5.root.querySelectorAll('[data-task]').length === 2, q5.getSemanticHTML())
+        ok('撤销后文字仍完整', q5.getText() === '任务一\n任务二\n普通\n', JSON.stringify(q5.getText()))
+
+        // 已有任务的段落不重复加
+        const dup = addTasksToSelection(q5, { index: 0, length: 1 })
+        ok('已有任务的段落不会再加第二个方块', dup === 0 && q5.root.querySelectorAll('.task-box').length === 2, `dup=${dup}`)
+
+        // ============ 七、加粗 ============
+        const t7 = mkDoc('<p>加粗我试试</p>')
+        const q7 = t7.quill
+        q7.formatText(0, 2, 'bold', true, 'user')
+        const h7 = q7.getSemanticHTML()
+        ok('加粗存成 <strong>', /<strong>加粗<\/strong>/.test(h7), h7)
+        const t7b = mkDoc(h7)
+        ok('加粗读回仍是 strong 且 HTML 幂等', t7b.quill.getSemanticHTML() === h7 && t7b.quill.root.querySelector('strong').textContent === '加粗', t7b.quill.getSemanticHTML())
+        q7.formatText(0, 2, 'bold', false, 'user')
+        ok('取消加粗', !q7.root.querySelector('strong'))
+
+        // ============ 八、字号 ============
+        const t8 = mkDoc('<p>字号字号字号</p>')
+        const q8 = t8.quill
+        q8.formatText(0, 2, 'size', '18px', 'user')
+        const span = q8.root.querySelector('span')
+        ok('字号是内联样式 18px', span && span.style.fontSize === '18px', span && span.getAttribute('style'))
+        const fmt8 = q8.getFormat(0, 2)
+        ok('getFormat 返回 size 18px', fmt8.size === '18px', JSON.stringify(fmt8))
+        const h8 = q8.getSemanticHTML()
+        ok('字号存盘 HTML 带 font-size: 18px', /font-size:\s*18px/.test(h8), h8)
+        const t8b = mkDoc(h8)
+        const span8b = t8b.quill.root.querySelector('span')
+        ok('字号读回还在且幂等', t8b.quill.getSemanticHTML() === h8 && span8b && span8b.style.fontSize === '18px', t8b.quill.getSemanticHTML())
+        q8.formatText(0, 2, 'size', '20px', 'user')
+        ok('白名单外字号被忽略', (q8.getFormat(0, 2).size || '') === '18px', JSON.stringify(q8.getFormat(0, 2)))
+        q8.formatText(0, 2, 'size', false, 'user')
+        ok('字号可清除', !q8.root.querySelector('span'))
+
+        // 加粗 + 字号 + 任务 混在一起能往返
+        const mixQ = mkDoc('<p>混排测试内容</p>').quill
+        mixQ.formatText(0, 2, 'bold', true, 'user')
+        mixQ.formatText(2, 2, 'size', '24px', 'user')
+        addTasksToSelection(mixQ, { index: 0, length: 0 })
+        const mixHtml = mixQ.getSemanticHTML()
+        const mix2 = mkDoc(mixHtml).quill
+        ok('三种格式叠加后往返幂等', mix2.getSemanticHTML() === mixHtml, mix2.getSemanticHTML())
+        ok('叠加后段落是任务、strong 与字号都还在', mix2.root.querySelector('p').getAttribute('data-task') === 'todo' && !!mix2.root.querySelector('strong') && /font-size:\s*24px/.test(mix2.root.innerHTML), mix2.root.innerHTML)
+
+        // ============ 九、工具条交互 ============
+        const t9 = mkDoc('<p>工具条测试文字</p>')
+        const q9 = t9.quill
+        let saved = 0
+        const tb = installTextToolbar(Quill, q9, {
+          root: t9.root,
+          editorBox: t9.editor,
+          toast: () => {},
+          save: () => { saved += 1 }
+        })
+        ok('初始工具条隐藏', !tb.isVisible())
+        q9.setSelection(0, 4, 'user')
+        await tick()
+        ok('框选文字后工具条出现', tb.isVisible(), 'visible=' + tb.isVisible())
+        const taskBtn = () => {
+          const btns = t9.root.querySelectorAll('.text-tb .ttb-btn')
+          return btns[btns.length - 1]
+        }
+        const btnBold = t9.root.querySelector('.ttb-bold')
+        ok('工具条含 B / 字号 / 任务三个控件', !!(btnBold && t9.root.querySelector('.ttb-size') && taskBtn()), t9.root.querySelector('.text-tb') && t9.root.querySelector('.text-tb').innerHTML)
+
+        btnBold.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+        ok('点 B 加粗生效', !!q9.getFormat(0, 4).bold && /<strong>/.test(q9.getSemanticHTML()), q9.getSemanticHTML())
+        ok('点 B 后保存被调用', saved >= 1, saved)
+        btnBold.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+        ok('再点 B 取消加粗', !q9.getFormat(0, 4).bold, q9.getSemanticHTML())
+
+        const sel = t9.root.querySelector('.ttb-size')
+        sel.value = '24px'
+        sel.dispatchEvent(new Event('change', { bubbles: true }))
+        ok('下拉选 24px → 字号生效', q9.getFormat(0, 4).size === '24px', JSON.stringify(q9.getFormat(0, 4)))
+
+        taskBtn().dispatchEvent(new MouseEvent('click', { bubbles: true }))
+        ok('点任务按钮 → 段落变任务', q9.root.querySelector('p').getAttribute('data-task') === 'todo' && q9.root.querySelectorAll('.task-box').length === 1, q9.getSemanticHTML())
+        ok('任务段落的按钮变成"取消任务"', taskBtn().textContent === '取消任务', taskBtn().textContent)
+        taskBtn().dispatchEvent(new MouseEvent('click', { bubbles: true }))
+        ok('再点取消任务 → 方块消失', q9.root.querySelectorAll('.task-box').length === 0 && !q9.root.querySelector('[data-task]'), q9.getSemanticHTML())
+
+        addTasksToSelection(q9, { index: 0, length: 0 })
+        const box9 = q9.root.querySelector('.task-box')
+        box9.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0 }))
+        ok('点方块 → done', q9.root.querySelector('p').getAttribute('data-task') === 'done', q9.root.querySelector('p').getAttribute('data-task'))
+        box9.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0 }))
+        ok('再点方块 → 恢复 todo', q9.root.querySelector('p').getAttribute('data-task') === 'todo', q9.root.querySelector('p').getAttribute('data-task'))
+
+        q9.setSelection(0, 0, 'user')
+        await tick()
+        ok('折叠选区后工具条隐藏', !tb.isVisible())
+
+        const passed = checks.filter(c => c.pass).length
+        return { allPassed: passed === checks.length, passed, total: checks.length, checks }
+      }
+    </script>
+  </body>
+</html>

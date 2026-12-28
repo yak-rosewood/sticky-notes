@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <title>实机便签副本：新版编辑器只读回归</title>
+    <link rel="stylesheet" href="/node_modules/quill/dist/quill.snow.css" />
+    <link rel="stylesheet" href="/src/renderer/src/style.css" />
+  </head>
+  <body>
+    <script src="/node_modules/quill/dist/quill.js"></script>
+    <script type="module">
+      import { installNoteImage } from '/src/renderer/src/note-image.js'
+      import { installNoteFormats } from '/src/renderer/src/note-formats.js'
+      import { QUILL_OPTIONS, loadNoteHtml } from '/src/renderer/src/quill-setup.js'
+
+      const Quill = window.Quill
+      installNoteImage(Quill)
+      installNoteFormats(Quill)
+
+      const textOf = (html) => {
+        const d = document.createElement('div')
+        d.innerHTML = html
+        return (d.textContent || '').replace(/[\s ​﻿]/g, '')
+      }
+
+      // 已知的良性规范化（Quill 本来就有的行为，与内容无损）：
+      //  - 同一 span 上 style 属性的声明顺序每次载入可能翻转（color / background-color 顺序）
+      //  - 末尾的空段落 <p></p> 每次载入会被吃掉一层
+      // 比对时把它们规范化掉，只盯内容/格式有没有丢
+      const canon = (h) => {
+        const d = document.createElement('div')
+        d.innerHTML = h
+        d.querySelectorAll('[style]').forEach((el) => {
+          const decls = (el.getAttribute('style') || '').split(';').map(s => s.trim()).filter(Boolean).sort()
+          el.setAttribute('style', decls.join('; '))
+        })
+        return d.innerHTML.replace(/(?:<p><\/p>)+$/g, '')
+      }
+
+      window.__run = async () => {
+        const data = await (await fetch('/__real')).json()
+        const notes = Array.isArray(data.notes) ? data.notes : []
+        const checks = []
+        const ok = (name, pass, extra) => checks.push({ name, pass: !!pass, extra: extra === undefined ? '' : String(extra) })
+        const host = document.createElement('div')
+        host.style.cssText = 'width:600px'
+        document.body.appendChild(host)
+
+        ok('副本里至少有 1 条便签', notes.length > 0, notes.length)
+        let normalized = 0
+        for (const n of notes) {
+          const html = typeof n.html === 'string' ? n.html : ''
+          const tag = `便签 ${String(n.id).slice(0, 8)}(${n.deletedAt ? '回收站' : '有效'}, len=${html.length})`
+          const q = new Quill(host.appendChild(document.createElement('div')), QUILL_OPTIONS)
+          loadNoteHtml(q, html)
+          const out = q.getSemanticHTML()
+          const imgsIn = (html.match(/<img\b/g) || []).length
+          const imgsOut = (out.match(/<img\b/g) || []).length
+          const tin = textOf(html)
+          const tout = q.getText().replace(/[\s ​﻿]/g, '')
+          ok(`${tag} 图片数不变`, imgsIn === imgsOut, `${imgsIn} -> ${imgsOut}`)
+          ok(`${tag} 纯文本一致`, tin === tout, `in=${tin.length} out=${tout.length}`)
+          const tagsOf = (h) => {
+            const d = document.createElement('div')
+            d.innerHTML = h
+            return Array.from(d.querySelectorAll('strong,em,u,s,pre,blockquote,ol,ul,li,a')).map(e => e.tagName).sort().join(',')
+          }
+          ok(`${tag} 其它格式标签数一致`, tagsOf(html) === tagsOf(out), `${tagsOf(html).slice(0, 80)} vs ${tagsOf(out).slice(0, 80)}`)
+          // 内容与格式必须与原文等价（只忽略上面说的良性规范化）
+          ok(`${tag} 内容与格式等价`, canon(out) === canon(html), `outLen=${out.length} htmlLen=${html.length}`)
+          // 第一次规范化后必须稳定：再载入一次得到的 HTML 与原样等价
+          const q2 = new Quill(host.appendChild(document.createElement('div')), QUILL_OPTIONS)
+          loadNoteHtml(q2, out)
+          const out2 = q2.getSemanticHTML()
+          ok(`${tag} 规范化后幂等`, canon(out2) === canon(out), `outLen=${out.length} out2Len=${out2.length}`)
+          if (out !== html) normalized += 1
+          q.container.remove()
+          q2.container.remove()
+        }
+        console.log(`[实机回归] 共 ${notes.length} 条，其中 ${normalized} 条有良性规范化（属性顺序/末尾空段）`)
+        const passed = checks.filter((c) => c.pass).length
+        return { allPassed: passed === checks.length, passed, total: checks.length, checks }
+      }
+    </script>
+  </body>
+</html>
