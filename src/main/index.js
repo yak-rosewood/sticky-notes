@@ -7,6 +7,11 @@ import { registerIpc } from './ipc.js'
 import { createTray } from './tray.js'
 import autostart from './autostart.js'
 
+// 开发/自检时可用环境变量把数据目录指到副本，绝不碰实机 notes.json
+if (process.env.STICKY_NOTES_USER_DATA) {
+  app.setPath('userData', process.env.STICKY_NOTES_USER_DATA)
+}
+
 app.setAppUserModelId('com.liufeng.stickynotes')
 
 let wm

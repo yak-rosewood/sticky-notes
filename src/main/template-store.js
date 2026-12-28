@@ -54,7 +54,13 @@ class TemplateStore {
     const data = JSON.stringify({ version: 1, templates: this.templates }, null, 2)
     const write = () => {
       const tmp = this.filePath + '.tmp'
-      fs.writeFileSync(tmp, data, 'utf8')
+      const fd = fs.openSync(tmp, 'w')
+      try {
+        fs.writeSync(fd, data, null, 'utf8')
+        fs.fsyncSync(fd)
+      } finally {
+        fs.closeSync(fd)
+      }
       fs.renameSync(tmp, this.filePath)
     }
     try { write() } catch (err) { try { write() } catch (e) { console.error('模板保存失败:', e.message) } }
