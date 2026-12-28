@@ -2,6 +2,13 @@
 
 一个轻量的 Windows 桌面便签工具：无边框小窗、贴在桌面、托盘常驻，基于 Electron + Quill 构建。
 
+## 下载与安装
+
+- **普通用户（不想折腾代码）**：到 [Releases 下载页](https://github.com/yak-rosewood/sticky-notes/releases/latest) 下载 `StickyNotes Setup 0.2.0.exe`，或直接点 [StickyNotes Setup 0.2.0.exe](https://github.com/yak-rosewood/sticky-notes/releases/download/v0.2.0/StickyNotes.Setup.0.2.0.exe)
+- 双击安装即可（装到当前用户目录，不需要管理员权限）；系统要求 Windows 10/11 x64。
+- 安装包未做数字签名，Windows 首次运行可能提示「未知发布者 / SmartScreen」，点「更多信息 → 仍要运行」即可。
+- 便签数据保存在 `%APPDATA%\sticky-notes`，每个用户各自独立。
+
 ## 功能
 
 - **多张便签**：每张便签一个独立小窗口，可拖动、缩放、置顶、换底色；窗口位置和大小自动记住
