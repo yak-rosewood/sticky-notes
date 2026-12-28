@@ -5,6 +5,7 @@ import { installNoteImage } from './note-image.js'
 import { installNoteFormats } from './note-formats.js'
 import { installImageEditor } from './image-editor.js'
 import { installTextToolbar } from './text-toolbar.js'
+import { selectionImages, selectionText, tokenizeImages } from './clip-utils.js'
 import { QUILL_OPTIONS, loadNoteHtml } from './quill-setup.js'
 
 // 图片属性（width / data-crop / data-orig 等）要能存成 HTML 再读回来，
@@ -168,7 +169,6 @@ function initNote() {
   const editorBox = el('editor')
   const toastEl = el('toast')
   const imgMenu = el('img-menu')
-  let menuImgSrc = null
 
   function toast(msg) {
     if (!msg) return
@@ -212,31 +212,40 @@ function initNote() {
     }
   }
 
-  // 复制/剪切：编辑器默认只写「网页文本+纯文本」，图片在别的软件里会粘成空白，
-  // 所以选区里只要有图片就由我们接管，交给主进程写真正的位图。
-  // 剪切额外注意：剪贴板里已经放好真图片后我们自己删，绝不让编辑器先删再写坏格式。
+  // 复制/剪切：选区里只要有图片就由我们接管——
+  // 文字（纯文本 + 带格式 HTML）+ 全部选中的图片（临时文件 + file:/// 引用，Word 能一次粘出全部）
+  // + 第一张位图兜底（只认位图的软件至少能粘出一张）。
+  // 剪切额外注意：只有「纯单图选区」才真删；混合/多图删了会丢内容，所以只复制不删。
+  function copySelectionToClipboard(range) {
+    const ops = quill.getContents(range.index, range.length).ops
+    const imgs = selectionImages(ops)
+    if (imgs.length === 0) return Promise.resolve(null)
+    const text = selectionText(ops)
+    const htmlTemplate = tokenizeImages(quill.getSemanticHTML(range.index, range.length), imgs.length)
+    return window.sticky.copyRich({ text, htmlTemplate, srcs: imgs })
+  }
+
   function handleClipboardImage(e, isCut) {
     const range = quill.getSelection()
     if (!range || range.length === 0) return
     const ops = quill.getContents(range.index, range.length).ops
-    const imgs = ops
-      .filter((op) => op.insert && typeof op.insert === 'object' && op.insert.image)
-      .map((op) => op.insert.image)
+    const imgs = selectionImages(ops)
     if (imgs.length === 0) return // 纯文字：照旧交给编辑器
-    // 只有「选区里就一张图、没有文字」时才敢真删（剪切）；
-    // 混合选区/多张图时剪贴板只能放第一张，删了就会丢内容，所以只复制不删
-    const hasText = ops.some((op) => typeof op.insert === 'string' && op.insert.replace(/[\s\n]/g, '').length > 0)
+    const hasText = selectionText(ops).replace(/[\s\n]/g, '').length > 0
     const canDelete = isCut && imgs.length === 1 && !hasText
     e.preventDefault()
     e.stopPropagation()
-    window.sticky.copyImage(imgs).then((r) => {
+    copySelectionToClipboard(range).then((r) => {
       if (!r || !r.ok) {
         // 复制失败就不删内容，宁可剪切没生效，也不能把图片弄丢
-        toast('这张图片的格式无法复制（目前仅 PNG/JPG 可复制到其他软件）')
+        toast('选中的图片无法复制（可能不是内嵌图片格式）')
         return
       }
-      const what = r.total > 1 ? `已复制第 ${r.copied} 张图片（共 ${r.total} 张）` : '已复制图片'
-      if (!isCut) { toast(what); return }
+      const n = r.total
+      if (!isCut) {
+        toast(n > 1 ? `已复制选区（含 ${n} 张图片）` : (hasText ? '已复制选区' : '已复制图片'))
+        return
+      }
       if (!canDelete) {
         toast('选区里有文字或多张图片，已复制但没有删除')
         return
@@ -342,12 +351,77 @@ function initNote() {
     toast('已插入图片')
   }, true)
 
-  // 右键图片 → 另存为文件
+  // 右键菜单：单图 → 复制/另存；选区里有多张图 → 复制选区 / 把选中的 N 张图片另存到文件夹（兜底）
   editorBox.addEventListener('contextmenu', (e) => {
     const img = e.target.closest ? e.target.closest('img') : null
-    if (!img || !editorBox.contains(img)) { imgMenu.classList.add('hidden'); return }
+    const inEditorImg = img && editorBox.contains(img) && !img.classList.contains('img-ghost') ? img : null
+    const sel = quill.getSelection()
+    let selImgs = []
+    let selHasText = false
+    if (sel && sel.length > 0) {
+      const ops = quill.getContents(sel.index, sel.length).ops
+      selImgs = selectionImages(ops)
+      selHasText = selectionText(ops).replace(/[\s\n]/g, '').length > 0
+    }
+    const items = []
+    if (selImgs.length > 1) {
+      // 多图选区：优先给"整段选区"的操作，点哪都能弹
+      items.push({
+        text: `复制选中内容（含 ${selImgs.length} 张图片）`,
+        run: () => copySelForMenu(sel, selImgs, selHasText)
+      })
+      items.push({
+        text: `把选中的 ${selImgs.length} 张图片另存到文件夹…`,
+        run: () => saveImagesToFolder(selImgs)
+      })
+    } else if (inEditorImg) {
+      const src = inEditorImg.src
+      items.push({
+        text: '复制图片',
+        run: async () => {
+          const r = await window.sticky.copyImage([src])
+          toast(r && r.ok ? '已复制图片' : '这张图片的格式无法复制（目前仅 PNG/JPG 可复制到其他软件）')
+        }
+      })
+      items.push({
+        text: '另存为图片文件…',
+        run: async () => {
+          const r = await window.sticky.saveImageAs(src)
+          if (r.ok) toast('已保存图片')
+          else toast(r.msg)
+        }
+      })
+    } else if (selImgs.length === 1) {
+      items.push({
+        text: '复制选中内容（含 1 张图片）',
+        run: () => copySelForMenu(sel, selImgs, selHasText)
+      })
+      items.push({
+        text: '另存为图片文件…',
+        run: async () => {
+          const r = await window.sticky.saveImageAs(selImgs[0])
+          if (r.ok) toast('已保存图片')
+          else toast(r.msg)
+        }
+      })
+    }
+    if (items.length === 0) {
+      imgMenu.classList.add('hidden')
+      return
+    }
     e.preventDefault()
-    menuImgSrc = img.src
+    imgMenu.replaceChildren(...items.map((it) => {
+      const b = document.createElement('button')
+      b.className = 'img-menu-item'
+      b.textContent = it.text
+      b.addEventListener('click', async (ev) => {
+        // 别让这次点击冒泡出去：图片编辑层把「点别处」当成完成裁剪/取消选中
+        ev.stopPropagation()
+        imgMenu.classList.add('hidden')
+        await it.run()
+      })
+      return b
+    }))
     imgMenu.classList.remove('hidden')
     const pad = 6
     const w = imgMenu.offsetWidth
@@ -360,21 +434,21 @@ function initNote() {
     imgMenu.style.top = y + 'px'
   })
 
-  imgMenu.addEventListener('click', async (e) => {
-    const b = e.target.closest('button[data-act]')
-    // 别让这次点击冒泡出去：图片编辑层把「点别处」当成完成裁剪，
-    // 在菜单上点一下不该顺手把裁剪提交了
-    e.stopPropagation()
-    if (!b) return
-    imgMenu.classList.add('hidden')
-    if (b.dataset.act === 'copy') {
-      const r = await window.sticky.copyImage([menuImgSrc])
-      toast(r && r.ok ? '已复制图片' : '这张图片的格式无法复制（目前仅 PNG/JPG 可复制到其他软件）')
-    } else if (b.dataset.act === 'saveAs') {
-      const r = await window.sticky.saveImageAs(menuImgSrc)
-      toast(r.ok ? '已保存图片' : r.msg)
+  async function copySelForMenu(range, imgs, hasText) {
+    const r = await copySelectionToClipboard(range)
+    if (!r || !r.ok) {
+      toast('选中的图片无法复制（可能不是内嵌图片格式）')
+      return
     }
-  })
+    const n = r.total || imgs.length
+    toast(n > 1 ? `已复制选区（含 ${n} 张图片）` : (hasText ? '已复制选区' : '已复制图片'))
+  }
+
+  async function saveImagesToFolder(imgs) {
+    const r = await window.sticky.saveImages(imgs)
+    if (r && r.ok) toast(r.msg)
+    else if (r && r.msg && r.msg !== '已取消保存') toast(r.msg)
+  }
 
   document.addEventListener('click', (e) => {
     if (e.target.closest && e.target.closest('#img-menu')) return

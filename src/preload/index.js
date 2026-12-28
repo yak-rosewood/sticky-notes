@@ -20,6 +20,8 @@ contextBridge.exposeInMainWorld('sticky', {
 
   // 图片
   copyImage: (srcs) => ipcRenderer.invoke('img:copy', { srcs }),
+  copyRich: (payload) => ipcRenderer.invoke('clip:copyRich', payload),
+  saveImages: (srcs, baseName) => ipcRenderer.invoke('img:saveMany', { srcs, baseName }),
   readClipboardImage: () => ipcRenderer.invoke('img:readClipboard'),
   saveImageAs: (src) => ipcRenderer.invoke('img:saveAs', { src }),
   fetchImage: (url) => ipcRenderer.invoke('img:fetchUrl', { url }),

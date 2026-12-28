@@ -1,10 +1,12 @@
 import { ipcMain, dialog, clipboard, nativeImage, net } from 'electron'
 import fs from 'fs'
 import imageUtils from './image-utils.js'
+import clipExport from './clip-export.js'
 
 const MAX_FETCH_BYTES = 12 * 1024 * 1024
 
 export function registerIpc(wm) {
+  let lastClipDir = null // 上一次多图复制写的临时图片目录，下次复制成功后清掉
   // ---------- 便签窗口 ----------
   ipcMain.on('note:create', () => wm.create())
   ipcMain.on('note:save', (_e, { id, html }) => wm.update(id, { html, updatedAt: Date.now() }))
@@ -51,6 +53,48 @@ export function registerIpc(wm) {
       return { ok: true, total: list.length, copied: i + 1 }
     }
     return { ok: false, total: list.length, copied: 0 }
+  })
+
+  // 复制含图片的选区（文字 + 多张图片）：图片落成临时文件，HTML 用 file:/// 引用（Word 会一次粘出全部），
+  // 同时写第一张位图兜底只认位图的软件
+  ipcMain.handle('clip:copyRich', (_e, payload) => {
+    const srcs = Array.isArray(payload && payload.srcs) ? payload.srcs : []
+    try {
+      const r = clipExport.writeRichClipboard(
+        { text: payload && payload.text, htmlTemplate: payload && payload.htmlTemplate, srcs },
+        { clipboard, nativeImage }
+      )
+      if (r.imageCount === 0 && !r.hasBitmap) {
+        clipExport.cleanupDir(r.dir)
+        return { ok: false, total: srcs.length, imageCount: 0 }
+      }
+      const prev = lastClipDir
+      lastClipDir = r.dir
+      if (prev && prev !== r.dir) clipExport.cleanupDir(prev)
+      return { ok: true, total: srcs.length, imageCount: r.imageCount, hasBitmap: r.hasBitmap }
+    } catch (err) {
+      return { ok: false, total: srcs.length, imageCount: 0, msg: err.message }
+    }
+  })
+
+  // 把选中的 N 张图片另存到一个文件夹（只认单张位图的软件粘不全时的兜底）
+  ipcMain.handle('img:saveMany', async (_e, { srcs, baseName } = {}) => {
+    wm.modalOpen()
+    try {
+      const list = Array.isArray(srcs) ? srcs : []
+      const { canceled, filePaths } = await dialog.showOpenDialog({
+        title: '选择保存图片的文件夹',
+        properties: ['openDirectory', 'createDirectory']
+      })
+      if (canceled || !filePaths || filePaths.length === 0) return { ok: false, msg: '已取消保存' }
+      const written = clipExport.saveDataUrlsToDir(list, filePaths[0], baseName)
+      if (written.length === 0) return { ok: false, msg: '选中的图片不是可保存的格式' }
+      return { ok: true, count: written.length, dir: filePaths[0], msg: `已保存 ${written.length} 张图片到 ${filePaths[0]}` }
+    } catch (err) {
+      return { ok: false, msg: `保存失败：${err.message}` }
+    } finally {
+      wm.modalClose()
+    }
   })
 
   // 反方向：剪贴板里只有图片、没有文字时，把图片取回来插进便签

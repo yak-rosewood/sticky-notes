@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <title>便签多图选区复制：选区拆分自检</title>
+    <link rel="stylesheet" href="/node_modules/quill/dist/quill.snow.css" />
+    <link rel="stylesheet" href="/src/renderer/src/style.css" />
+  </head>
+  <body>
+    <div id="editor"></div>
+    <script src="/node_modules/quill/dist/quill.js"></script>
+    <script type="module">
+      import { installNoteImage } from '/src/renderer/src/note-image.js'
+      import { installNoteFormats } from '/src/renderer/src/note-formats.js'
+      import { QUILL_OPTIONS, loadNoteHtml } from '/src/renderer/src/quill-setup.js'
+      import { selectionImages, selectionText, tokenizeImages } from '/src/renderer/src/clip-utils.js'
+
+      const Quill = window.Quill
+      installNoteImage(Quill)
+      installNoteFormats(Quill)
+
+      function makeImg(color) {
+        const c = document.createElement('canvas')
+        c.width = 40
+        c.height = 20
+        const ctx = c.getContext('2d')
+        ctx.fillStyle = color
+        ctx.fillRect(0, 0, 40, 20)
+        return c.toDataURL('image/png')
+      }
+
+      window.__run = async () => {
+        const checks = []
+        const ok = (name, pass, extra) => checks.push({ name, pass: !!pass, extra: extra === undefined ? '' : String(extra) })
+        const RED = makeImg('#ff0000')
+        const BLUE = makeImg('#0000ff')
+        const quill = new Quill('#editor', QUILL_OPTIONS)
+        loadNoteHtml(
+          quill,
+          `<p>开头</p><p>文字A<img src="${RED}">文字B</p><p><img src="${BLUE}"></p><p>结尾</p>`
+        )
+
+        // 文档索引：开头(0,1) \n(2) | 文字A(3,4,5) RED(6) 文字B(7,8,9) \n(10) | BLUE(11) \n(12) | 结尾(13,14) \n(15)
+        const range = { index: 3, length: 9 } // 文字A + RED + 文字B + 换行 + BLUE
+        const ops = quill.getContents(range.index, range.length).ops
+        const imgs = selectionImages(ops)
+        ok('选区里取到 2 张图（按文档顺序）', imgs.length === 2 && imgs[0] === RED && imgs[1] === BLUE, `${imgs.length} ${imgs.map((s) => s.slice(0, 30))}`)
+        ok('选区纯文本正确', selectionText(ops) === '文字A文字B\n', JSON.stringify(selectionText(ops)))
+
+        const html = quill.getSemanticHTML(range.index, range.length)
+        ok('选区 HTML 含两张图', (html.match(/<img\b/g) || []).length === 2, html.slice(0, 120))
+        const tpl = tokenizeImages(html, imgs.length)
+        ok('tokenizeImages 把两张图换成按序占位符', tpl.includes('__STICKY_IMG_0__') && tpl.includes('__STICKY_IMG_1__') && !tpl.includes('data:image'), tpl.slice(0, 140))
+        ok('占位符顺序与图片顺序一致', tpl.indexOf('__STICKY_IMG_0__') < tpl.indexOf('__STICKY_IMG_1__'))
+        ok('选区 HTML 文字没丢', tpl.includes('文字A') && tpl.includes('文字B') && !tpl.includes('开头') && !tpl.includes('结尾'))
+
+        // 纯文字选区：不应误判出图片
+        const textOnly = quill.getContents(0, 2).ops
+        ok('纯文字选区没有图片', selectionImages(textOnly).length === 0)
+        ok('纯文字选区文本正确', selectionText(textOnly) === '开头')
+
+        // 只选一张图
+        const oneImg = quill.getContents(11, 1).ops
+        ok('只选一张图时取到 1 张', selectionImages(oneImg).length === 1 && selectionImages(oneImg)[0] === BLUE)
+
+        // 反向验证：tokenize 后的 HTML 把占位符填回 src 能还原
+        const back = tpl.replace('__STICKY_IMG_0__', 'AAA').replace('__STICKY_IMG_1__', 'BBB')
+        ok('占位符只出现在 src 位置（替换后 text 不变）', back.includes('src="AAA"') && back.includes('src="BBB"') && back.includes('文字A') && back.includes('文字B'), back.slice(0, 140))
+
+        const passed = checks.filter((c) => c.pass).length
+        return { allPassed: passed === checks.length, passed, total: checks.length, checks }
+      }
+    </script>
+  </body>
+</html>
