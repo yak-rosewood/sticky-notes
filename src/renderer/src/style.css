@@ -70,6 +70,23 @@ body {
 .tpl-act:hover { background: #e6eef8; }
 .tpl-empty { color: #999; font-size: 12px; padding: 8px 6px; line-height: 1.5; }
 
+/* 更多（导出）菜单 */
+#more-menu {
+  position: absolute; top: 32px; right: 4px;
+  min-width: 148px;
+  background: #fff; border-radius: 6px; padding: 4px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
+  z-index: 10; -webkit-app-region: no-drag;
+}
+#more-menu.hidden { display: none; }
+.more-item {
+  display: block; width: 100%; text-align: left;
+  border: none; background: transparent; cursor: pointer;
+  font-size: 12px; color: #333; padding: 6px 8px; border-radius: 4px;
+  white-space: nowrap;
+}
+.more-item:hover { background: #eef4fb; }
+
 /* 图片右键菜单 */
 #img-menu {
   position: absolute; z-index: 60;

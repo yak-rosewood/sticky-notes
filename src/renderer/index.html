@@ -11,6 +11,7 @@
         <button id="btn-pin" class="tb-btn" title="置顶">📌</button>
         <button id="btn-color" class="tb-btn" title="颜色">🎨</button>
         <button id="btn-tpl" class="tb-btn" title="模板">📋</button>
+        <button id="btn-more" class="tb-btn" title="更多（导出）">⋯</button>
         <button id="btn-new" class="tb-btn" title="新建便签">＋</button>
         <button id="btn-close" class="tb-btn" title="收起（保留内容）">×</button>
       </header>
@@ -23,6 +24,12 @@
         <button class="swatch" data-color="#ffedd5"></button>
       </div>
       <div id="tpl-menu" class="hidden"></div>
+      <div id="more-menu" class="hidden">
+        <button class="more-item" data-fmt="txt">导出 TXT（纯文本）</button>
+        <button class="more-item" data-fmt="md">导出 Markdown (.md)</button>
+        <button class="more-item" data-fmt="pdf">导出 PDF</button>
+        <button class="more-item" data-fmt="docx">导出 Word (.docx)</button>
+      </div>
       <div id="img-menu" class="hidden"></div>
       <div id="toast" class="hidden"></div>
       <div id="editor"></div>

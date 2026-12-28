@@ -59,9 +59,11 @@ function initNote() {
 
   const palette = el('palette')
   const tplMenu = el('tpl-menu')
+  const moreMenu = el('more-menu')
   document.querySelectorAll('.swatch').forEach((s) => { s.style.background = s.dataset.color })
   el('btn-color').addEventListener('click', () => {
     tplMenu.classList.add('hidden')
+    moreMenu.classList.add('hidden')
     palette.classList.toggle('hidden')
   })
   palette.addEventListener('click', (e) => {
@@ -143,13 +145,40 @@ function initNote() {
   el('btn-tpl').addEventListener('click', () => {
     if (!tplMenu.classList.contains('hidden')) { closeTplMenu(); return }
     palette.classList.add('hidden')
+    moreMenu.classList.add('hidden')
     openTplMenu()
   })
   document.addEventListener('click', (e) => {
+    if (!(e.target.closest('#more-menu') || e.target.closest('#btn-more'))) moreMenu.classList.add('hidden')
     if (e.target.closest('#tpl-menu') || e.target.closest('#btn-tpl')) return
     tplSeq += 1 // 取消可能仍在读取列表的弹出
     closeTplMenu()
   })
+
+  // ---- 更多（导出当前便签） ----
+  el('btn-more').addEventListener('click', (e) => {
+    e.stopPropagation()
+    palette.classList.add('hidden')
+    closeTplMenu()
+    moreMenu.classList.toggle('hidden')
+  })
+  moreMenu.addEventListener('click', async (e) => {
+    const b = e.target.closest('button[data-fmt]')
+    if (!b) return
+    moreMenu.classList.add('hidden')
+    await exportCurrentNote(b.dataset.fmt)
+  })
+  async function exportCurrentNote(format) {
+    const ops = quill.getContents().ops
+    const html = quill.getSemanticHTML()
+    const firstLine = quill.getText().split('\n').map((s) => s.trim()).find(Boolean) || ''
+    const title = firstLine.slice(0, 24) || '便签'
+    toast('正在导出…')
+    const r = await window.sticky.exportNote({ format, ops, html, title })
+    if (r && r.ok) toast(r.msg)
+    else if (r && r.msg && r.msg !== '已取消导出') toast(r.msg)
+    else toastEl.classList.add('hidden')
+  }
 
   window.sticky.onInit((data) => {
     noteId = data.id
@@ -455,7 +484,10 @@ function initNote() {
     imgMenu.classList.add('hidden')
   })
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') imgMenu.classList.add('hidden')
+    if (e.key === 'Escape') {
+      imgMenu.classList.add('hidden')
+      moreMenu.classList.add('hidden')
+    }
   })
   window.addEventListener('blur', () => imgMenu.classList.add('hidden'))
 

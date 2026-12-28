@@ -38,5 +38,6 @@ contextBridge.exposeInMainWorld('sticky', {
   panelHide: () => ipcRenderer.send('panel:hide'),
   onPanelRefresh: (cb) => ipcRenderer.on('panel:refresh', () => cb()),
   exportAll: () => ipcRenderer.invoke('app:export'),
-  importAll: () => ipcRenderer.invoke('app:import')
+  importAll: () => ipcRenderer.invoke('app:import'),
+  exportNote: (payload) => ipcRenderer.invoke('export:note', payload)
 })

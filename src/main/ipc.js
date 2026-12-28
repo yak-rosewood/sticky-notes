@@ -1,7 +1,10 @@
-import { ipcMain, dialog, clipboard, nativeImage, net } from 'electron'
+import { ipcMain, dialog, clipboard, nativeImage, net, BrowserWindow } from 'electron'
 import fs from 'fs'
+import os from 'os'
+import path from 'path'
 import imageUtils from './image-utils.js'
 import clipExport from './clip-export.js'
+import exportFormat from './export-format.js'
 
 const MAX_FETCH_BYTES = 12 * 1024 * 1024
 
@@ -164,6 +167,66 @@ export function registerIpc(wm) {
       const delN = wm.panelData().deleted.length
       const tail = delN > 0 ? `\n（“最近删除”里的 ${delN} 张不在备份中）` : ''
       return { ok: true, msg: `已导出 ${payload.notes.length} 张便签、${tplN} 个模板。\n${filePath}${tail}` }
+    } finally {
+      wm.modalClose()
+    }
+  })
+
+  // 用隐藏窗口把便签 HTML 渲染成 A4 PDF（白底、保留字号/任务方块/图片）
+  async function renderNotePdf(bodyHtml, title) {
+    const tmpFile = path.join(os.tmpdir(), `sticky-notes-export-${Date.now()}-${Math.floor(Math.random() * 1e6)}.html`)
+    const win = new BrowserWindow({
+      show: false,
+      width: 900,
+      height: 1200,
+      webPreferences: { sandbox: true }
+    })
+    try {
+      fs.writeFileSync(tmpFile, exportFormat.buildPdfHtml(bodyHtml, title), 'utf8')
+      await win.loadFile(tmpFile)
+      try {
+        await win.webContents.executeJavaScript(
+          'Promise.all(Array.from(document.images).map((im) => (im.decode ? im.decode().catch(() => {}) : Promise.resolve())))'
+        )
+      } catch (err) { /* 图片解码等待失败不影响出 PDF */ }
+      return await win.webContents.printToPDF({
+        printBackground: true,
+        pageSize: 'A4',
+        preferCSSPageSize: true,
+        margins: { marginType: 'custom', top: 0.4, bottom: 0.4, left: 0.4, right: 0.4 }
+      })
+    } finally {
+      try { win.destroy() } catch (err) { /* ignore */ }
+      try { fs.unlinkSync(tmpFile) } catch (err) { /* ignore */ }
+    }
+  }
+
+  // 导出当前便签：txt / md / pdf / docx
+  ipcMain.handle('export:note', async (_e, payload) => {
+    const { format, ops, html, title } = payload || {}
+    const fmt = String(format || '').toLowerCase()
+    const specs = {
+      txt: { ext: 'txt', name: 'TXT 文本', build: () => Buffer.from(exportFormat.deltaToTxt(ops || []), 'utf8') },
+      md: { ext: 'md', name: 'Markdown', build: () => Buffer.from(exportFormat.deltaToMarkdown(ops || []), 'utf8') },
+      pdf: { ext: 'pdf', name: 'PDF', build: () => renderNotePdf(html || '', title || '') },
+      docx: { ext: 'docx', name: 'Word 文档', build: () => exportFormat.buildDocxBuffer(ops || [], { nativeImage }) }
+    }
+    const spec = specs[fmt]
+    if (!spec) return { ok: false, msg: '不支持的导出格式' }
+    wm.modalOpen()
+    try {
+      const safeTitle = String(title || '便签').replace(/[\\/:*?"<>|]/g, '').trim().slice(0, 30) || '便签'
+      const { canceled, filePath } = await dialog.showSaveDialog({
+        title: `导出为 ${spec.name}`,
+        defaultPath: `${safeTitle}.${spec.ext}`,
+        filters: [{ name: spec.name, extensions: [spec.ext] }]
+      })
+      if (canceled || !filePath) return { ok: false, msg: '已取消导出' }
+      const buf = await spec.build()
+      fs.writeFileSync(filePath, buf)
+      return { ok: true, msg: `已导出：${filePath}`, path: filePath }
+    } catch (err) {
+      return { ok: false, msg: `导出失败：${err.message}` }
     } finally {
       wm.modalClose()
     }
