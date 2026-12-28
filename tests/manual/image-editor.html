@@ -449,11 +449,12 @@
           `工具条右 ${Math.round(tbR.right)} / 窗口右 ${Math.round(appR.right)}，宽 ${Math.round(tbR.width)}`
         )
         ok('窄便签里工具条不超出下边界', tbR.bottom <= appR.bottom + 0.5, `${Math.round(tbR.bottom)} / ${Math.round(appR.bottom)}`)
-        // 只查真正显示着的按钮（没裁过的干净图只有 裁剪/复制/另存 三个）
+        // 只查真正显示着的按钮（没裁过的干净图是 裁剪/浮动/复制/另存 四个）
         const btns = [...tbEl.querySelectorAll('.img-tb-btn')].filter((b) => b.offsetParent)
         ok(
           '窄便签里每个该显示的工具条按钮都完整可见',
-          btns.length === 3 && btns.every((b) => { const r = rectOf(b); return r.left >= appR.left - 0.5 && r.right <= appR.right + 0.5 && r.width > 8 }),
+          btns.length === 4 && btns.some((b) => b.textContent.includes('浮动')) &&
+            btns.every((b) => { const r = rectOf(b); return r.left >= appR.left - 0.5 && r.right <= appR.right + 0.5 && r.width > 8 }),
           btns.map((b) => `${b.textContent.trim()}:${Math.round(rectOf(b).width)}`).join(' ')
         )
         await enterCrop()

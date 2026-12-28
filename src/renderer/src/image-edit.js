@@ -145,3 +145,48 @@ export function normalizeCrop(rect, w, h, min = MIN_CROP) {
     h: clamp(Math.round(r.h), min, H - y)
   }
 }
+
+// ---- 内联 style 串的读写 ----
+// 图片的 style 属性同时承担两件事：自由拉伸的 height/aspect-ratio、浮动的位置 left/top。
+// 读写都要保留「不归自己管」的声明，免得一个操作把另一个操作的属性冲掉。
+// 格式沿用历史写法（k:v;k:v，不带空格），保证老便签里的字符串原样不变。
+export function parseStyle(style) {
+  const out = []
+  const s = String(style == null ? '' : style)
+  for (const part of s.split(';')) {
+    const i = part.indexOf(':')
+    if (i < 0) continue
+    const k = part.slice(0, i).trim().toLowerCase()
+    const v = part.slice(i + 1).trim()
+    if (!k || !v) continue
+    out.push([k, v])
+  }
+  return out
+}
+
+export function formatStyle(pairs) {
+  return pairs.map(([k, v]) => `${k}:${v}`).join(';')
+}
+
+// patch 里的值为 null/'' 表示删除该声明；其余更新或追加
+export function mergeStyle(style, patch) {
+  const pairs = parseStyle(style)
+  for (const [k0, v0] of Object.entries(patch || {})) {
+    const k = k0.toLowerCase()
+    const idx = pairs.findIndex(([pk]) => pk === k)
+    if (v0 == null || v0 === '') {
+      if (idx >= 0) pairs.splice(idx, 1)
+    } else if (idx >= 0) {
+      pairs[idx] = [k, String(v0)]
+    } else {
+      pairs.push([k, String(v0)])
+    }
+  }
+  return formatStyle(pairs)
+}
+
+export function styleValue(style, prop) {
+  const k = String(prop).toLowerCase()
+  const hit = parseStyle(style).find(([pk]) => pk === k)
+  return hit ? hit[1] : null
+}

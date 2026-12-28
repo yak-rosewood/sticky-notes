@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <title>便签图片拖动自检（行内挪位 / 自由浮动）</title>
+    <link rel="stylesheet" href="/node_modules/quill/dist/quill.snow.css" />
+    <link rel="stylesheet" href="/src/renderer/src/style.css" />
+    <style>
+      #titlebar { flex: none; }
+      #editor { flex: 1; overflow: hidden; }
+      #app { width: 600px; height: 420px; }
+    </style>
+  </head>
+  <body>
+    <div id="app">
+      <div id="titlebar"><span class="drag"></span></div>
+      <div id="editor"></div>
+      <div id="toast" class="hidden"></div>
+    </div>
+    <script src="/node_modules/quill/dist/quill.js"></script>
+    <script type="module">
+      import { installNoteImage } from '/src/renderer/src/note-image.js'
+      import { installImageEditor } from '/src/renderer/src/image-editor.js'
+      import { QUILL_OPTIONS, loadNoteHtml } from '/src/renderer/src/quill-setup.js'
+
+      const Quill = window.Quill
+      installNoteImage(Quill)
+
+      const tick = (ms = 60) => new Promise((r) => setTimeout(r, ms))
+      const near = (a, b, tol = 1.5) => Math.abs(a - b) <= tol
+      const rectOf = (el) => el.getBoundingClientRect()
+
+      function makeBase() {
+        const c = document.createElement('canvas')
+        c.width = 200
+        c.height = 100
+        const ctx = c.getContext('2d')
+        ctx.fillStyle = '#ff0000'
+        ctx.fillRect(0, 0, 100, 100)
+        ctx.fillStyle = '#0000ff'
+        ctx.fillRect(100, 0, 100, 100)
+        return c.toDataURL('image/png')
+      }
+
+      const pd = (el, x, y, o = {}) =>
+        el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: x, clientY: y, button: 0, ...o }))
+      const pm = (x, y, o = {}) =>
+        window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: x, clientY: y, buttons: 1, ...o }))
+      const pu = (x, y, o = {}) =>
+        window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: x, clientY: y, buttons: 0, ...o }))
+      const key = (k) => document.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true }))
+
+      window.__run = async () => {
+        const checks = []
+        const ok = (name, pass, extra) =>
+          checks.push({ name, pass: !!pass, extra: extra === undefined ? '' : String(extra) })
+
+        const BASE = makeBase()
+        const quill = new Quill('#editor', QUILL_OPTIONS)
+        const editorBox = document.getElementById('editor')
+        const app = document.getElementById('app')
+        const toastEl = document.getElementById('toast')
+        let toasts = []
+        const ed = installImageEditor(Quill, quill, {
+          root: app,
+          editorBox,
+          toast: (m) => { toasts.push(m); toastEl.textContent = m },
+          save: () => {},
+          copyImage: () => Promise.resolve({ ok: true, copied: 1, total: 1 }),
+          saveImageAs: () => Promise.resolve({ ok: true })
+        })
+
+        let changes = 0
+        quill.on('text-change', () => { changes += 1 })
+
+        const img = () => quill.root.querySelector('img')
+        const frame = app.querySelector('.img-frame')
+        const ghost = app.querySelector('.img-ghost')
+        const btn = (text) => [...app.querySelectorAll('.img-tb-btn')].find((b) => b.textContent.includes(text))
+        const load = async (html) => {
+          ed.cancel()
+          loadNoteHtml(quill, html)
+          await tick(60)
+        }
+        const styleNum = (el, prop) => {
+          const m = new RegExp(`${prop}:\\s*([-\\d.]+)px`).exec(el.getAttribute('style') || '')
+          return m ? parseFloat(m[1]) : null
+        }
+
+        await load(`<p><img src="${BASE}" data-float="free" style="left:30px;top:20px" width="120"></p>`)
+        ok('data-float 载入到 DOM', img().getAttribute('data-float') === 'free', img().getAttribute('data-float'))
+        ok('浮动图 CSS 生效（position:absolute）', getComputedStyle(img()).position === 'absolute', getComputedStyle(img()).position)
+        const html1 = quill.getSemanticHTML()
+        ok('存盘 HTML 带 data-float 和 left/top', html1.includes('data-float="free"') && /left:\s*30px/.test(html1) && /top:\s*20px/.test(html1), html1)
+        await load(html1)
+        ok('读回后浮动属性、位置、absolute 都还在', img().getAttribute('data-float') === 'free' && styleNum(img(), 'left') === 30 && styleNum(img(), 'top') === 20 && getComputedStyle(img()).position === 'absolute', img().outerHTML)
+        ok('读回后语义 HTML 幂等', quill.getSemanticHTML() === html1, quill.getSemanticHTML())
+
+        await load(`<p>前文<img src="${BASE}" width="120">后文</p>`)
+        const im0 = img()
+        const r0 = rectOf(im0)
+        pd(im0, r0.left + 10, r0.top + 10)
+        await tick(40)
+        ok('先选中图片', ed.isSelected())
+        const floatBtn = btn('浮动')
+        ok('工具条有「浮动」按钮', !!floatBtn && floatBtn.offsetParent !== null)
+        floatBtn.click()
+        await tick(90)
+        const imF = img()
+        ok('点浮动：data-float="free"', imF.getAttribute('data-float') === 'free', imF.getAttribute('data-float'))
+        ok('点浮动：style 里有 left/top', styleNum(imF, 'left') != null && styleNum(imF, 'top') != null, imF.getAttribute('style'))
+        ok('浮动后 position:absolute', getComputedStyle(imF).position === 'absolute', getComputedStyle(imF).position)
+        ok('浮动瞬间位置基本不跳', near(rectOf(imF).left, r0.left, 2) && near(rectOf(imF).top, r0.top, 2), `${Math.round(rectOf(imF).left)}/${Math.round(r0.left)} ${Math.round(rectOf(imF).top)}/${Math.round(r0.top)}`)
+        ok('浮动后文字还在', quill.getText() === '前文后文\n', JSON.stringify(quill.getText()))
+        ok('按钮变成「回到文字中」', !!btn('回到文字中') && btn('回到文字中').offsetParent !== null, btn('回到文字中') && btn('回到文字中').textContent)
+
+        // 浮动的图拖到任意位置（B）
+        const beforeStyle = img().getAttribute('style')
+        const left0 = styleNum(img(), 'left')
+        const top0 = styleNum(img(), 'top')
+        quill.history.clear()
+        changes = 0
+        const rr = rectOf(img())
+        const sx = rr.left + 20
+        const sy = rr.top + 20
+        pd(img(), sx, sy)
+        await tick(10)
+        pm(sx + 30, sy + 40)
+        await tick(20)
+        ok('拖动中不直接改编辑器里的图（预览走覆盖层）', img().getAttribute('style') === beforeStyle && changes === 0, `changes=${changes}`)
+        ok('拖动中幽灵图出现', ghost.offsetParent !== null)
+        pu(sx + 30, sy + 40)
+        await tick(80)
+        ok('浮动拖动：left 跟手 +30px', near(styleNum(img(), 'left'), left0 + 30, 1.5), `${left0} -> ${styleNum(img(), 'left')}`)
+        ok('浮动拖动：top 跟手 +40px', near(styleNum(img(), 'top'), top0 + 40, 1.5), `${top0} -> ${styleNum(img(), 'top')}`)
+        ok('浮动拖动只产生一次 text-change', changes === 1, changes)
+        ok('浮动拖动后仍是选中状态', ed.isSelected())
+        quill.history.undo()
+        await tick(80)
+        ok('浮动拖动可撤销（回到原位）', near(styleNum(img(), 'left'), left0, 1.5) && near(styleNum(img(), 'top'), top0, 1.5), img().getAttribute('style'))
+
+        // 回到文字中
+        btn('回到文字中').click()
+        await tick(90)
+        const imB = img()
+        ok('回到文字中：data-float 消失、left/top 清掉', !imB.hasAttribute('data-float') && styleNum(imB, 'left') == null && styleNum(imB, 'top') == null, imB.outerHTML)
+        ok('回到文字中：position 变回 static', getComputedStyle(imB).position === 'static', getComputedStyle(imB).position)
+        ok('回到文字中后存盘 HTML 不含 data-float', !quill.getSemanticHTML().includes('data-float'), quill.getSemanticHTML())
+
+        /* ============ 三、行内拖动挪位（A，默认） ============ */
+        await load(`<p>开头<img src="${BASE}" width="120">结尾</p><p>第二段文字</p>`)
+        const imA = img()
+        const imAr = rectOf(imA)
+        const p2r = rectOf(quill.root.querySelectorAll('p')[1])
+        const tx = p2r.left + 4
+        const ty = p2r.top + p2r.height / 2
+        quill.history.clear()
+        changes = 0
+        pd(imA, imAr.left + 20, imAr.top + 20)
+        await tick(10)
+        pm(tx, ty)
+        await tick(30)
+        const dropLine = app.querySelector('.img-dropline')
+        ok('行内拖动中出现插入指示线', dropLine && dropLine.offsetParent !== null)
+        pu(tx, ty)
+        await tick(90)
+        const ps = quill.root.querySelectorAll('p')
+        ok('行内拖动：图片挪进了第二段', !!ps[1].querySelector('img'), quill.root.innerHTML.slice(0, 200))
+        ok('行内拖动：第一段不再有图', !ps[0].querySelector('img'))
+        ok('行内拖动保留 width 和 src', ps[1].querySelector('img').getAttribute('width') === '120' && ps[1].querySelector('img').getAttribute('src') === BASE)
+        ok('行内拖动文字一个没丢', quill.getText() === '开头结尾\n第二段文字\n', JSON.stringify(quill.getText()))
+        ok('行内拖动只产生一次 text-change', changes === 1, changes)
+        ok('行内拖动后仍是选中状态', ed.isSelected())
+        quill.history.undo()
+        await tick(90)
+        ok('行内拖动可撤销', !!quill.root.querySelectorAll('p')[0].querySelector('img') && !quill.root.querySelectorAll('p')[1].querySelector('img') && quill.getText() === '开头结尾\n第二段文字\n', quill.root.innerHTML.slice(0, 200))
+
+        await load(`<p><img src="${BASE}" data-float="free" style="left:40px;top:30px" width="120"></p>`)
+        const im6 = img()
+        pd(im6, rectOf(im6).left + 10, rectOf(im6).top + 10)
+        await tick(40)
+        const hr = rectOf(frame.querySelector('.ih-se'))
+        const hx = hr.left + hr.width / 2
+        const hy = hr.top + hr.height / 2
+        pd(frame.querySelector('.ih-se'), hx, hy)
+        pm(hx + 20, hy)
+        await tick(20)
+        pu(hx + 20, hy)
+        await tick(80)
+        ok('浮动图缩放后宽度更新', img().getAttribute('width') === '140', img().getAttribute('width'))
+        ok('浮动图缩放后 left/top 原样保留', styleNum(img(), 'left') === 40 && styleNum(img(), 'top') === 30, img().getAttribute('style'))
+        btn('重设').click()
+        await tick(90)
+        ok('浮动图重设后仍留在原位置', img().getAttribute('data-float') === 'free' && !img().hasAttribute('width') && styleNum(img(), 'left') === 40 && styleNum(img(), 'top') === 30, img().outerHTML.slice(0, 160))
+
+        await load(`<p><img src="${BASE}" data-float="free" style="left:40px;top:30px"></p>`)
+        const im7 = img()
+        pd(im7, rectOf(im7).left + 20, rectOf(im7).top + 20)
+        await tick(40)
+        btn('裁剪').click()
+        await tick(150)
+        const hw = rectOf(frame.querySelector('.ih-w'))
+        const wx = hw.left + hw.width / 2
+        const wy = hw.top + hw.height / 2
+        pd(frame.querySelector('.ih-w'), wx, wy)
+        pm(wx + 100, wy)
+        await tick(30)
+        pu(wx + 100, wy)
+        await tick(30)
+        key('Enter')
+        await tick(260)
+        const im7b = img()
+        ok('浮动图裁剪后仍保持浮动且原位置不变', im7b.getAttribute('data-float') === 'free' && styleNum(im7b, 'left') === 40 && styleNum(im7b, 'top') === 30, im7b.getAttribute('style'))
+        ok('浮动图裁剪后 data-crop / width 正常', im7b.getAttribute('data-crop') === '100,0,100,100' && im7b.getAttribute('width') === '100', `${im7b.getAttribute('data-crop')} / ${im7b.getAttribute('width')}`)
+
+        const passed = checks.filter((c) => c.pass).length
+        return { allPassed: passed === checks.length, passed, total: checks.length, checks }
+      }
+    </script>
+  </body>
+</html>

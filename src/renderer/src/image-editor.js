@@ -20,7 +20,9 @@ import {
   formatCrop,
   scaleByCrop,
   cropPlan,
-  normalizeCrop
+  normalizeCrop,
+  mergeStyle,
+  styleValue
 } from './image-edit.js'
 
 const make = (tag, cls, parent) => {
@@ -51,6 +53,9 @@ export function installImageEditor(Quill, quill, opts) {
   let raf = 0
   let armAt = 0 // 「瘦身」的二次确认
   let armUntil = 0
+  let drag = null // 图片主体拖动：{ kind:'inline'|'float', ... }
+  let dragCandidate = null // pointerdown 候选（移动超过阈值才算拖动）
+  let suppressClick = false // 刚拖完松手时浏览器还会补一个 click，别让它把选中取消掉
 
   /* ---------------- 覆盖层 ---------------- */
   const layer = make('div', 'img-layer hidden', root)
@@ -62,6 +67,7 @@ export function installImageEditor(Quill, quill, opts) {
     make('div', `crop-mask crop-mask-${pos} hidden`, layer)
   )
   const masks = [maskTop, maskRight, maskBottom, maskLeft]
+  const dropLine = make('div', 'img-dropline hidden', layer) // 行内拖动时的插入位置指示线
   const frame = make('div', 'img-frame hidden', layer)
   const handles = {}
   for (const dir of HANDLE_DIRS) {
@@ -90,6 +96,7 @@ export function installImageEditor(Quill, quill, opts) {
   }
 
   const btnCrop = mkBtn(tbNormal, '', '✂ 裁剪', '裁掉不要的部分（原图会留着，随时能拖回来）', enterCrop)
+  const btnFloat = mkBtn(tbNormal, '', '浮动', '把图片变成可自由拖动的位置（浮于文字上方，文字不绕排）', toggleFloat)
   const btnReset = mkBtn(tbNormal, '', '↺ 重设', '恢复原图与原始尺寸', resetImage)
   mkBtn(tbNormal, '', '⧉ 复制', '复制图片本体，可粘到别的软件', () => actCopy())
   mkBtn(tbNormal, '', '⭳ 另存', '把图片存成文件', () => actSaveAs())
@@ -135,6 +142,7 @@ export function installImageEditor(Quill, quill, opts) {
     let ghostBox = null
     let keepBox = imgBox
     let nextGhostSrc = null
+    let showDrop = null
 
     if (crop) {
       // d = 屏幕上 1px 等于多少原图像素。分母必须是「当前显示的那块」的尺寸
@@ -178,6 +186,26 @@ export function installImageEditor(Quill, quill, opts) {
         ghostBox = { x: imgBox.x, y: imgBox.y, w: preview.w, h: preview.h }
         keepBox = ghostBox
         nextGhostSrc = img.getAttribute('src')
+      } else if (drag && drag.kind === 'float') {
+        // 自由浮动拖动中：预览位置 = 浮动坐标（相对 .ql-editor 内容区）换算到 root 坐标
+        const edR = quill.root.getBoundingClientRect()
+        const vx = edR.left + drag.left - quill.root.scrollLeft
+        const vy = edR.top + drag.top - quill.root.scrollTop
+        ghostBox = { x: vx - r.left, y: vy - r.top, w: imgBox.w, h: imgBox.h }
+        keepBox = ghostBox
+        nextGhostSrc = img.getAttribute('src')
+      } else if (drag && drag.kind === 'inline') {
+        // 行内拖动中：幽灵图跟着鼠标走，原图位置盖住，另画一条插入指示线
+        ghostBox = { x: drag.ghostX, y: drag.ghostY, w: imgBox.w, h: imgBox.h }
+        keepBox = ghostBox
+        nextGhostSrc = img.getAttribute('src')
+        if (drag.caretRect) {
+          showDrop = {
+            x: drag.caretRect.left - r.left,
+            y: drag.caretRect.top - r.top,
+            h: drag.caretRect.height || 20
+          }
+        }
       }
     }
 
@@ -197,8 +225,21 @@ export function installImageEditor(Quill, quill, opts) {
       ghostSrc = null
     }
 
+    if (showDrop) {
+      dropLine.style.left = showDrop.x + 'px'
+      dropLine.style.top = showDrop.y + 'px'
+      dropLine.style.height = showDrop.h + 'px'
+      dropLine.classList.remove('hidden')
+    } else {
+      dropLine.classList.add('hidden')
+    }
+
     setBox(frame, keepBox)
     placeToolbar(keepBox, r)
+    // 拖动中收起选中框和工具条：它们吃鼠标（pointer-events:auto），会挡住落点的
+    // caretRangeFromPoint 命中，还会把别的按钮文字当成落点
+    frame.classList.toggle('hidden', !!drag)
+    tb.classList.toggle('hidden', !!drag)
 
     if (crop) {
       sizeLabel.textContent = `保留 ${crop.rect.w}×${crop.rect.h}`
@@ -236,14 +277,22 @@ export function installImageEditor(Quill, quill, opts) {
     const img = sel && sel.img
     if (!img) return
     const hasOrig = !!img.getAttribute('data-orig')
+    const styleStr = img.getAttribute('style') || ''
+    // 浮动的 left/top 不算"改过尺寸"，只看 height/aspect-ratio
+    const hasSizeStyle = /(?:^|;)\s*(?:height|aspect-ratio)\s*:/i.test(styleStr)
     const dirty = !!(
       hasOrig ||
       img.getAttribute('data-crop') ||
       img.getAttribute('width') ||
-      img.getAttribute('style')
+      hasSizeStyle
     )
     btnReset.classList.toggle('hidden', !dirty)
     btnFlatten.classList.toggle('hidden', !hasOrig)
+    const floating = img.getAttribute('data-float') === 'free'
+    btnFloat.textContent = floating ? '回到文字中' : '浮动'
+    btnFloat.title = floating
+      ? '取消浮动，让图片回到文字流中'
+      : '把图片变成可自由拖动的位置（浮于文字上方，文字不绕排）'
   }
 
   function select(img) {
@@ -266,11 +315,15 @@ export function installImageEditor(Quill, quill, opts) {
     crop = null
     preview = null
     ghostSrc = null
+    drag = null
+    dragCandidate = null
+    clearCandidateListeners()
     disarmFlatten()
     cover.classList.add('hidden')
     ghost.classList.add('hidden')
     ghost.removeAttribute('src')
     for (const m of masks) m.classList.add('hidden')
+    dropLine.classList.add('hidden')
     frame.classList.add('hidden')
     frame.classList.remove('img-frame-crop')
     tb.classList.add('hidden')
@@ -420,9 +473,13 @@ export function installImageEditor(Quill, quill, opts) {
 
   function commitResize(w, h, free) {
     const ratio = w > 0 && h > 0 ? w / h : 1
-    const formats = free
-      ? { width: String(clampW(w)), style: `height:auto;aspect-ratio:${ratio.toFixed(4)}` }
-      : { width: String(clampW(w)), style: null }
+    const img = sel && sel.img
+    const baseStyle = img ? img.getAttribute('style') : null
+    // 浮动的 left/top 必须留着：这里只动自己管的 height / aspect-ratio
+    const nextStyle = free
+      ? mergeStyle(baseStyle, { height: 'auto', 'aspect-ratio': ratio.toFixed(4) })
+      : mergeStyle(baseStyle, { height: null, 'aspect-ratio': null })
+    const formats = { width: String(clampW(w)), style: nextStyle || null }
     applyFormats(formats)
   }
 
@@ -483,7 +540,8 @@ export function installImageEditor(Quill, quill, opts) {
       committed,
       prevDisplayW: shown.width > 0 ? Math.round(shown.width) : wAttr > 0 ? wAttr : null,
       prevDisplayH: shown.height > 0 ? Math.round(shown.height) : null,
-      style: img.getAttribute('style') || null, // 自由拉伸的宽高比要跟着走
+      style: img.getAttribute('style') || null, // 自由拉伸的宽高比 / 浮动的 left/top 要跟着走
+      float: img.getAttribute('data-float') || null,
       outMime: plan.mime
     }
     if (plan.warn) toast(plan.warn)
@@ -567,25 +625,261 @@ export function installImageEditor(Quill, quill, opts) {
       'data-orig': state.origSrc,
       'data-crop': formatCrop(rect)
     }
-    // 自由拉伸过的图：宽高比要按新的显示尺寸重写，否则拉伸会被打回原形
-    if (state.style) attrs.style = `height:auto;aspect-ratio:${(boxW / boxH).toFixed(4)}`
+    if (state.float) attrs['data-float'] = state.float
+    // 自由拉伸过的图：宽高比要按新的显示尺寸重写，否则拉伸会被打回原形；
+    // 浮动的图 left/top 必须原样保留（style 串里可能同时存着两样东西）
+    let nextStyle = state.style || ''
+    if (/(?:^|;)\s*(?:height|aspect-ratio)\s*:/i.test(nextStyle)) {
+      nextStyle = mergeStyle(nextStyle, { height: 'auto', 'aspect-ratio': (boxW / boxH).toFixed(4) })
+    }
+    if (nextStyle) attrs.style = nextStyle
     replaceImage(attrs, newSrc)
     toast('已裁剪（Ctrl+Z 可撤销）')
   }
 
-  /* ---------------- 重设 / 瘦身 / 复制 / 另存为 ---------------- */
+  /* ---------------- 重设 / 浮动 / 瘦身 / 复制 / 另存为 ---------------- */
   function resetImage() {
     if (!sel) return
     const img = sel.img
     const src = img.getAttribute('src')
     const orig = img.getAttribute('data-orig')
+    const floating = img.getAttribute('data-float') === 'free'
+    // 浮动的图重设大小后仍要留在原位置
+    const keepFloat = floating
+      ? {
+          'data-float': 'free',
+          style: mergeStyle(null, {
+            left: styleValue(img.getAttribute('style'), 'left') || '0px',
+            top: styleValue(img.getAttribute('style'), 'top') || '0px'
+          })
+        }
+      : null
     if (orig && orig !== src) {
-      replaceImage(null, orig)
+      replaceImage(keepFloat, orig)
       toast('已恢复原图（Ctrl+Z 可撤销）')
       return
     }
-    applyFormats({ width: null, style: null, 'data-crop': null, 'data-orig': null })
+    const nextStyle = mergeStyle(img.getAttribute('style'), { height: null, 'aspect-ratio': null })
+    applyFormats({ width: null, style: nextStyle || null, 'data-crop': null, 'data-orig': null })
     toast('已恢复原始尺寸')
+  }
+
+  // 浮动 / 回到文字中：浮动后图片 position:absolute，可拖到便签内任意位置（文字不绕排）
+  function toggleFloat() {
+    if (!sel || crop) return
+    const img = sel.img
+    if (img.getAttribute('data-float') === 'free') {
+      const nextStyle = mergeStyle(img.getAttribute('style'), { left: null, top: null })
+      applyFormats({ 'data-float': null, style: nextStyle || null })
+      toast('已回到文字中')
+      return
+    }
+    const ed = quill.root // .ql-editor（滚动容器，也是绝对定位的包含块）
+    const edR = ed.getBoundingClientRect()
+    const b = img.getBoundingClientRect()
+    const x = b.left - edR.left + ed.scrollLeft
+    const y = b.top - edR.top + ed.scrollTop
+    const maxX = Math.max(0, ed.clientWidth - b.width)
+    const fx = Math.round(Math.min(Math.max(0, x), maxX))
+    const fy = Math.round(Math.max(0, y))
+    const nextStyle = mergeStyle(img.getAttribute('style'), { left: fx + 'px', top: fy + 'px' })
+    applyFormats({ 'data-float': 'free', style: nextStyle })
+    toast('已浮动：拖到任意位置；点「回到文字中」可恢复')
+  }
+
+  /* ---------------- 图片主体拖动：行内挪位(A) / 浮动自由移动(B) ---------------- */
+  function clearCandidateListeners() {
+    window.removeEventListener('pointermove', onDragMove, true)
+    window.removeEventListener('pointerup', onDragEnd, true)
+    window.removeEventListener('pointercancel', onDragEnd, true)
+    window.removeEventListener('pointerdown', onWindowPointerDown, true)
+  }
+
+  // 在别处又按下了（比如去点手柄/工具条/正文）：上一次的拖动候选就此作废
+  function onWindowPointerDown(ev) {
+    if (!dragCandidate) return
+    if (ev.target === dragCandidate.img) return
+    cancelDrag()
+  }
+
+  function startDragCandidate(e, img) {
+    clearCandidateListeners()
+    dragCandidate = { img, startX: e.clientX, startY: e.clientY }
+    window.addEventListener('pointermove', onDragMove, true)
+    window.addEventListener('pointerup', onDragEnd, true)
+    window.addEventListener('pointercancel', onDragEnd, true)
+    window.addEventListener('pointerdown', onWindowPointerDown, true)
+  }
+
+  function cancelDrag() {
+    clearCandidateListeners()
+    dragCandidate = null
+    if (drag) {
+      drag = null
+      if (sel) tb.classList.remove('hidden')
+      paint()
+    }
+  }
+
+  // 鼠标落点 → 文档里的插入位置（行内拖动用），以及插入指示线的屏幕矩形
+  function dropTargetAt(x, y) {
+    try {
+      let native = null
+      if (document.caretRangeFromPoint) {
+        native = document.caretRangeFromPoint(x, y)
+      } else if (document.caretPositionFromPoint) {
+        const pos = document.caretPositionFromPoint(x, y)
+        if (pos) {
+          native = document.createRange()
+          native.setStart(pos.offsetNode, pos.offset)
+          native.setEnd(pos.offsetNode, pos.offset)
+        }
+      }
+      if (!native) return null
+      const normalized = quill.selection.normalizeNative(native)
+      if (!normalized) return null
+      const range = quill.selection.normalizedToRange(normalized)
+      if (!range) return null
+      const b = quill.getBounds(range.index, 0)
+      let rect = null
+      if (b) {
+        const er = editorBox.getBoundingClientRect()
+        rect = { left: er.left + b.left, top: er.top + b.top, height: b.height || 20 }
+      }
+      return { index: range.index, rect }
+    } catch (err) {
+      return null
+    }
+  }
+
+  function onDragMove(ev) {
+    if (!dragCandidate && !drag) return
+    // 真实鼠标按住拖时 buttons 带左键位；万一是测试合成事件或 pointerup 漏了，这里自清不留残影
+    if (!(ev.buttons & 1)) {
+      cancelDrag()
+      return
+    }
+    if (!drag) {
+      const c = dragCandidate
+      if (!c) return
+      if (Math.hypot(ev.clientX - c.startX, ev.clientY - c.startY) < 4) return
+      const img = c.img
+      if (!sel || sel.img !== img || !img.isConnected || crop) {
+        cancelDrag()
+        return
+      }
+      if (img.getAttribute('data-float') === 'free') {
+        const style = img.getAttribute('style')
+        const left = parseFloat(styleValue(style, 'left')) || 0
+        const top = parseFloat(styleValue(style, 'top')) || 0
+        drag = {
+          kind: 'float',
+          img,
+          startX: c.startX,
+          startY: c.startY,
+          startLeft: left,
+          startTop: top,
+          left,
+          top
+        }
+      } else {
+        const idx = indexOfSel()
+        if (idx == null) {
+          cancelDrag()
+          return
+        }
+        const r = img.getBoundingClientRect()
+        drag = {
+          kind: 'inline',
+          img,
+          oldIdx: idx,
+          startX: c.startX,
+          startY: c.startY,
+          grabDX: c.startX - r.left,
+          grabDY: c.startY - r.top,
+          ghostX: 0,
+          ghostY: 0,
+          targetIdx: null,
+          caretRect: null
+        }
+      }
+      dragCandidate = null
+      // 先把吃鼠标的选中框和工具条藏起来，免得等会儿算落点时 caretRangeFromPoint 命中它们
+      frame.classList.add('hidden')
+      tb.classList.add('hidden')
+    }
+    ev.preventDefault()
+    const dx = ev.clientX - drag.startX
+    const dy = ev.clientY - drag.startY
+    if (drag.kind === 'float') {
+      const ed = quill.root
+      const imgW = drag.img.getBoundingClientRect().width
+      const maxX = Math.max(0, ed.clientWidth - imgW)
+      drag.left = Math.min(Math.max(0, drag.startLeft + dx), maxX)
+      drag.top = Math.max(0, drag.startTop + dy)
+    } else {
+      const r = appBox()
+      drag.ghostX = ev.clientX - drag.grabDX - r.left
+      drag.ghostY = ev.clientY - drag.grabDY - r.top
+      const target = dropTargetAt(ev.clientX, ev.clientY)
+      if (target) {
+        drag.targetIdx = target.index
+        drag.caretRect = target.rect
+      }
+    }
+    paint()
+  }
+
+  function onDragEnd() {
+    clearCandidateListeners()
+    dragCandidate = null
+    if (!drag) return
+    const d = drag
+    drag = null
+    suppressClick = true
+    if (d.kind === 'float') {
+      const img = d.img
+      if (img.isConnected && editorBox.contains(img) && sel && sel.img === img &&
+          (d.left !== d.startLeft || d.top !== d.startTop)) {
+        const nextStyle = mergeStyle(img.getAttribute('style'), {
+          left: Math.round(d.left) + 'px',
+          top: Math.round(d.top) + 'px'
+        })
+        applyFormats({ style: nextStyle })
+        toast('已移动图片（Ctrl+Z 可撤销）')
+      }
+      if (sel) tb.classList.remove('hidden')
+      paint()
+      return
+    }
+    // 行内：把图片挪到落点（一次 updateContents = 一步撤销）
+    const img = d.img
+    if (img.isConnected && editorBox.contains(img) && sel && sel.img === img && d.targetIdx != null) {
+      const oldIdx = d.oldIdx
+      let target = d.targetIdx
+      if (target === oldIdx || target === oldIdx + 1) target = null // 原地没动
+      const newIdx = target == null ? null : (target > oldIdx ? target - 1 : target)
+      if (newIdx != null && newIdx !== oldIdx) {
+        const op = quill.getContents(oldIdx, 1).ops[0] || {}
+        const src = op.insert && op.insert.image
+        if (src) {
+          const attrs = op.attributes && Object.keys(op.attributes).length ? { ...op.attributes } : null
+          const Delta = Quill.import('delta')
+          const delta = newIdx < oldIdx
+            ? new Delta().retain(newIdx).insert({ image: src }, attrs || undefined).retain(oldIdx - newIdx).delete(1)
+            : new Delta().retain(oldIdx).delete(1).retain(newIdx - oldIdx).insert({ image: src }, attrs || undefined)
+          quill.updateContents(delta, 'user')
+          selectAfterReplace(newIdx)
+          save()
+          toast('已移动图片（Ctrl+Z 可撤销）')
+        }
+      }
+    }
+    if (sel) {
+      tb.classList.remove('hidden')
+      refreshButtons()
+    }
+    paint()
   }
 
   // 二次确认的文案要能收回去，不然换个图还挂着「确认丢掉原图？」
@@ -640,9 +934,13 @@ export function installImageEditor(Quill, quill, opts) {
     'pointerdown',
     (e) => {
       if (e.button !== 0) return
+      suppressClick = false
       const img = e.target && e.target.closest ? e.target.closest('img') : null
       if (isOurImg(img)) {
+        // 拦掉原生图片拖拽和文字选中：拖动图片归我们的拖动逻辑管
+        e.preventDefault()
         if (!sel || sel.img !== img) select(img)
+        if (!crop) startDragCandidate(e, img)
         return
       }
       if (crop) return // 裁剪模式下点编辑器里的别处：交给下面 click 那条路完成裁剪
@@ -652,6 +950,11 @@ export function installImageEditor(Quill, quill, opts) {
   )
 
   document.addEventListener('click', (e) => {
+    // 刚拖完图片松手时浏览器补发的 click：别当成"点别处"把选中取消掉
+    if (suppressClick) {
+      suppressClick = false
+      return
+    }
     if (!sel) return
     if (e.target.closest && e.target.closest('.img-layer')) return
     const img = e.target && e.target.closest ? e.target.closest('img') : null

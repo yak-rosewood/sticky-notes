@@ -9,6 +9,10 @@ import {
   dataUrlMime,
   cropPlan,
   normalizeCrop,
+  parseStyle,
+  formatStyle,
+  mergeStyle,
+  styleValue,
   MIN_DISPLAY,
   MIN_CROP
 } from '../src/renderer/src/image-edit.js'
@@ -195,4 +199,20 @@ test('脏数据防护：越界/过小的裁剪矩形会被拉回原图范围内'
   assert.deepStrictEqual(normalizeCrop({ x: 0, y: 0, w: 1, h: 1 }, 100, 100), { x: 0, y: 0, w: 16, h: 16 })
   assert.deepStrictEqual(normalizeCrop(null, 80, 60), { x: 0, y: 0, w: 80, h: 60 })
   assert.deepStrictEqual(normalizeCrop({ x: NaN, y: 0, w: 5, h: 5 }, 80, 60), { x: 0, y: 0, w: 80, h: 60 })
+})
+
+test('style 串读写：老格式原样往返，不认识的声明不丢', () => {
+  assert.strictEqual(formatStyle(parseStyle('height:auto;aspect-ratio:1.5000')), 'height:auto;aspect-ratio:1.5000')
+  assert.strictEqual(mergeStyle('height:auto;aspect-ratio:1.5', { 'aspect-ratio': '0.5' }), 'height:auto;aspect-ratio:0.5')
+  assert.strictEqual(mergeStyle(null, { left: '10px', top: '20px' }), 'left:10px;top:20px')
+  assert.strictEqual(mergeStyle('left:10px;top:20px;height:auto', { height: null }), 'left:10px;top:20px')
+  assert.strictEqual(mergeStyle('left:10px;top:20px', { left: null, top: null }), '')
+  assert.strictEqual(mergeStyle('', { 'aspect-ratio': '2' }), 'aspect-ratio:2')
+  assert.strictEqual(mergeStyle('LEFT: 12px ; top:3px', { left: '15px' }), 'left:15px;top:3px')
+  assert.strictEqual(styleValue('left:10px; top:20px', 'top'), '20px')
+  assert.strictEqual(styleValue('height:auto', 'left'), null)
+  assert.strictEqual(styleValue(null, 'left'), null)
+  // 脏数据不炸
+  assert.strictEqual(mergeStyle(';;bad;:x;  a : 1 ', { a: '2' }), 'a:2')
+  assert.deepStrictEqual(parseStyle(null), [])
 })
